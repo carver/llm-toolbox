@@ -110,12 +110,15 @@ so a job that runs past 5 minutes while no other job ends is judged too; where t
 cron job isn't installed, such a job counts at its raw time. An
 --alone job probes inline instead, as it starts, reusing the last second of its wait
 for the load, and as it ends, before it frees its place. The machine's speed factor is
-the loop's usual process time over its time now: 1.0 is the usual speed, 0.4 is 2.5
-times slower. Load slows the loop too on this power-bound VM (16 ms at a load average
-of 1.5), so usual is per vCPU and load bucket, the load being the machine's busy vCPUs,
-steal left out: under 1, 1-3, 3-6 or 6+. It is the fastest tenth of the last 3 days'
-probes on this machine, this vCPU and this bucket, from at least 20 of them; with
-fewer, the speed is unknown. `heavy speed` prints them. The probes go on a file beside
+the loop's usual process time over its time now, 1.0 at most: 1.0 is the usual speed,
+0.4 is 2.5 times slower. Load slows the loop too on this power-bound VM (16 ms at a
+load average of 1.5), so usual is per vCPU and load bucket, the load being the
+machine's busy vCPUs, steal left out: under 1, 1-3, 3-6 or 6+. It is the median of the
+last 3 days' probes on this machine, this vCPU and this bucket that weren't slow
+(judged under 0.25x, or taken during a slow spell of machine-speed's), from at least
+20 of them, or the last such median machine-speed kept (`machine-speed -h`); a bucket
+with neither is judged by the nearest one's of its vCPU, and with none the speed is
+unknown. `heavy speed` prints the last 3 days' medians. The probes go on a file beside
 the perf promises' logs (lib/machinespeed.py says where and how), and a probe or file
 that fails is at most the job's one perf-promises note.
 

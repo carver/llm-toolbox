@@ -4,6 +4,7 @@
 
     machine-speed probe   probe the machine's speed once, log it, mail if it's due
     machine-speed line    the status line: `cpu 0.9x`, `cpu 0.4x slow`, `cpu ?`
+    machine-speed reset   take the machine's speed from now on as its usual speed
 
 The host can throttle this VM's CPU, for power, heat or another VM, and nothing in
 the sandbox shows it but a timed loop (heavy -h; lib/machinespeed.py). The owner
@@ -11,14 +12,14 @@ the sandbox shows it but a timed loop (heavy -h; lib/machinespeed.py). The owner
 even if it's not a broken promise of the code. I want to be able to address it on the
 host machine."
 
-`probe` runs heavy's speed probe pinned to vCPU 0, judged against probes on vCPU 0 under
-the same load, and appends it to heavy's speed file, so cron's probes also give heavy a
-recent speed for a long job's end. Then it judges the last three of its own probes.
-Three under 0.25x, all known and the first and last at most 20 minutes apart, start a
-slow spell, and it mails `HOST: machine at 0.20x its usual speed`; three at 0.5x or
-above end the spell, and it mails `HOST: machine back to 0.90x`, only when a slow mail
-went out for that spell. A probe whose speed is unknown (fewer than 20 probes in its
-vCPU and load bucket) breaks a streak. The caps: a slow mail at most once every 3 hours,
+`probe` runs heavy's speed probe pinned to vCPU 0, judged against the usual time of
+vCPU 0 under the same load, and appends it to heavy's speed file, so cron's probes also
+give heavy a recent speed for a long job's end. Then it judges the last three of its
+own probes. Three under 0.25x, all known and the first and last at most 20 minutes
+apart, start a slow spell, and it mails `HOST: machine at 0.20x its usual speed`; three
+at 0.5x or above end the spell, and it mails `HOST: machine back to 0.90x`, only when a
+slow mail went out for that spell. A probe whose speed is unknown (no load bucket of
+vCPU 0 has a usual time yet) breaks a streak. The caps: a slow mail at most once every 3 hours,
 which a new spell waits out while it lasts; at most 4 sends in any 24 hours, a failed
 one counted too once it reached the sender with a recipient and credentials, since a
 timeout or a dropped connection may come after delivery; a mail that failed is tried
@@ -34,9 +35,24 @@ The cron line runs through `bash -lc` for that. Neither the address nor the send
 output is printed: a failure is logged as its error's class only, such as
 `SMTPAuthenticationError` or `no recipient`.
 
+The usual time of a vCPU under a load is the median of its probes of the last 3 days
+that weren't slow, from 20 at least (heavy -h). `probe` keeps each one in its state,
+bringing it up to date at every run outside a slow spell, and heavy's probes are judged
+against the kept ones too. A probe judged under 0.25x doesn't count toward a usual
+time, and nor does one taken during a slow spell, so throttling never becomes the
+usual speed, however long it lasts, and a usual time outlasts its probes: days of sleep,
+a load the machine is rarely under. A load with no usual time yet is judged against
+the nearest load's that has one, the quieter first.
+
+`reset` is for a slowdown that is the machine's new normal, which would otherwise
+read as slow for good: it ends any slow spell with no mail, forgets the kept usual
+times and the last probes, and counts no probe from before it, so the speed is
+unknown until a vCPU and load has 20 new probes. It prints one line.
+
 It prints one line on stdout for each thing that changed: a spell begun or ended, a
-mail sent or failed; nothing otherwise. Its state, the last probes and the mails, is
-`speed-<machine>.alert.json` beside the speed file, written whole each run. While a
+mail sent or failed; nothing otherwise. Its state, the last probes, the usual times
+and the mails, is `speed-<machine>.alert.json` beside the speed file, written whole
+each run, under a lock beside it that `probe` and `reset` hold in turn. While a
 spell is open and its newest probe of known speed is at most 20 minutes old and under
 1/3x (3x slower), `heavy status`, `heavy waits` (on stderr) and `perf-promises
 --session-start` lead with one line, `WARNING: host CPU running 7x slower than usual
@@ -46,8 +62,8 @@ spell is open and its newest probe of known speed is at most 20 minutes old and 
 `line` prints the speed of the newest probe of the last 15 minutes whose speed is known,
 any probe's, heavy's or cron's: `cpu 0.9x` (rounded down to a tenth), `cpu 0.4x slow`
 under 0.5x, `cpu ?` with none, and ` (mail failed)` after it while a mail it owes has
-failed. So when the newest probe's speed is unknown (its vCPU and load bucket has under
-20 probes yet), it shows an older known one from those 15 minutes. It runs no probe and
+failed. So when the newest probe's speed is unknown (no load bucket of its vCPU has a
+usual time yet), it shows an older known one from those 15 minutes. It runs no probe and
 no git but the one call that finds the speed file, reads its stdin (Claude Code's
 session JSON) and ignores it, prints one line, and exits 0 whatever goes wrong, since
 Claude Code blanks the bar on a non-zero exit or no output. install.py sets it as Claude
@@ -56,17 +72,21 @@ Code's statusLine, refreshed every 60 s, when none is set.
 `install.py` installs the cron line (`*/5`, its log `~/.cache/machine-speed/cron.log`)
 in the sandbox only (SANDBOX_VM_ID set, or /etc/sandbox-secrets.sh there), and the
 status line there too. Known limits:
-  - Throttling that lasts longer than the speed file's window (3 days) becomes the
-    usual speed.
-  - New hardware is a new machine, silent for its first 20 probes in each load
-    bucket (about 100 minutes at one probe every 5).
+  - A slowdown between 0.25x and 0.5x starts no spell and its probes count, so one
+    that lasts becomes the usual speed.
+  - A slowdown past 4x that is here to stay reads as slow until `reset`.
+  - New hardware is a new machine, silent until one load bucket of vCPU 0 has 20
+    probes (100 minutes or more at one probe every 5).
+  - Where cron runs no `probe`, as on the host, no usual time is kept: heavy's
+    probes are judged by the last 3 days' alone.
   - A sandbox recreate loses the crontab and settings until install.py runs again.
 
 Environment:
   MACHINE_SPEED_SENDER  a script run in send_email.py's place (`--to`, `--subject`,
                        `--body-file`), for the tests; while PERF_PROMISES_DIR is set
                        and it isn't, no mail is sent (it fails as `no sender`)
-  MACHINE_SPEED_NOW    an ISO time standing in for now when judging and capping
+  MACHINE_SPEED_NOW    an ISO time standing in for now: a probe's time in the speed
+                       file, the ages of probes and of a slow spell, the mails' caps
                        (tests; read only while PERF_PROMISES_DIR is set)
   PERF_PROMISES_DIR    the folder the speed file and its alert state live in
                        (default: perf-promises/ in llm-toolbox's git common dir)
@@ -75,10 +95,12 @@ Environment:
                        load (heavy -h)
   HEAVY_DIR            heavy's queue, for the mail's `heavy status`
 
-Exit status: 0 done; 1 the probe couldn't run at all; 2 a usage error. `line`
-always exits 0.
+Exit status: 0 done; 1 the probe couldn't run at all, or `reset` has nowhere to keep
+its state (no git dir); 2 a usage error. `line` always exits 0.
 """
 
+import contextlib
+import fcntl
 import json
 import math
 import os
@@ -87,7 +109,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # lib/'s modules are imported where they're used, so that `line` prints `cpu ?`
@@ -95,7 +117,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 PROBE_CPU = 0
-SLOW = 0.25  # under this, three in a row mail
 RECOVERED = 0.5  # at or above this, three in a row end the spell
 LINE_SLOW = 0.5  # under this, the status line says slow
 STREAK = 3
@@ -122,8 +143,9 @@ def under_tests():
 
 
 def now():
-    fake = os.environ.get("MACHINE_SPEED_NOW") if under_tests() else None
-    return datetime.fromisoformat(fake) if fake else datetime.now(UTC)
+    import machinespeed
+
+    return machinespeed.clock()
 
 
 def state_file():
@@ -147,6 +169,16 @@ def save_state(path, state):
     ) as out:
         json.dump(state, out, indent=1)
     os.replace(out.name, path)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold the lock beside the state at path, so one run at a time loads the state,
+    changes it and saves it: a reset during a probe's mail would else be lost."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(f".{path.name}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def when(text):
@@ -190,8 +222,10 @@ def streak(readings, test):
 
 def judge(state, say):
     """Start or end a slow spell from the readings, and set the mail it owes."""
+    import machinespeed
+
     readings = state["readings"]
-    if not state.get("slow") and streak(readings, lambda f: f < SLOW):
+    if not state.get("slow") and streak(readings, lambda f: f < machinespeed.SLOW):
         state.update(slow=True, since=readings[-STREAK]["at"], mailed=False)
         state["owed"] = "slow"
         say(f"slow since {local(when(state['since']))}: {readings[-1]['factor']:.2f}x")
@@ -217,13 +251,16 @@ def may_mail(state, moment):
 
 
 def compose(state):
+    import machinespeed
+
     host = socket.gethostname()
     readings = state["readings"]
     factor = readings[-1]["factor"]
     if state["owed"] == "slow":
         subject = f"{host}: machine at {factor:.2f}x its usual speed"
         opening = (
-            f"{host} has run at under {SLOW}x its usual speed in its last {STREAK}"
+            f"{host} has run at under {machinespeed.SLOW}x its usual speed in its"
+            f" last {STREAK}"
             f" probes, since {local(when(state['since']))}."
         )
     else:
@@ -357,23 +394,43 @@ def probe():
     path = state_file()
     if path is None:
         return 0
-    state = load_state(path)
-    moment = now()
-    steal, counters = steal_since(state)
-    state["stat"] = counters
-    readings = [r for r in state.get("readings", []) if isinstance(r, dict)]
-    readings.append(
-        {
-            "at": moment.isoformat(),
-            "factor": reading.factor,
-            "load": reading.load,
-            "steal": steal,
-        }
+    with locked(path):
+        state = load_state(path)
+        moment = now()
+        steal, counters = steal_since(state)
+        state["stat"] = counters
+        readings = [r for r in state.get("readings", []) if isinstance(r, dict)]
+        readings.append(
+            {
+                "at": moment.isoformat(),
+                "factor": reading.factor,
+                "load": reading.load,
+                "steal": steal,
+            }
+        )
+        state["readings"] = readings[-KEPT:]
+        judge(state, print)
+        if not state.get("slow"):
+            state["usual"] = machinespeed.refreshed(state, moment)
+        mail(state, moment, print)
+        save_state(path, state)
+    return 0
+
+
+def reset():
+    path = state_file()
+    if path is None:
+        print("machine-speed: no git dir to keep the state in.", file=sys.stderr)
+        return 1
+    with locked(path):
+        state = load_state(path)
+        state.update(slow=False, owed=None, failed=None, usual={}, readings=[])
+        state["reset"] = now().isoformat()
+        save_state(path, state)
+    print(
+        "machine-speed: the usual speed starts again from now, unknown until a vCPU"
+        " and load has 20 new probes."
     )
-    state["readings"] = readings[-KEPT:]
-    judge(state, print)
-    mail(state, moment, print)
-    save_state(path, state)
     return 0
 
 
@@ -411,7 +468,12 @@ def main(argv):
         return probe()
     if argv == ["line"]:
         return line()
-    print("machine-speed: expected `probe` or `line` (-h for help)", file=sys.stderr)
+    if argv == ["reset"]:
+        return reset()
+    print(
+        "machine-speed: expected `probe`, `line` or `reset` (-h for help)",
+        file=sys.stderr,
+    )
     return 2
 
 

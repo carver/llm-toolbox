@@ -394,7 +394,8 @@ def test_with_fewer_than_twenty_probes_the_speed_is_unknown(tmp_path, probe):
     [
         {"age": 4 * 86400},  # past the 3 days that count
         {"vcpu": "999"},  # another vCPU's
-        {"load": "1.50"},  # under another load
+        {"factor": "0.24"},  # judged slow: under 0.25x
+        {"mark": "spell"},  # taken during a slow spell
     ],
 )
 def test_probes_that_dont_count_toward_the_usual_speed(tmp_path, probe, seeded):
@@ -424,32 +425,201 @@ def test_fakes_dont_count_for_a_probe_that_fakes_none(tmp_path, monkeypatch):
     assert (line[7], line[8]) == ("probe", "-")
 
 
+def test_a_probe_judged_at_a_quarter_speed_or_above_counts(tmp_path, probe):
+    usual_speed(0.01, factor="0.25")
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.025))
+
+    assert line[8] == "0.40"
+
+
 @pytest.mark.parametrize(
-    ("seeded", "now", "same"),
+    ("load", "factor"),
     [
-        (0.0, 0.99, True),
-        (1.0, 2.99, True),
-        (3.0, 5.99, True),
-        (6.0, 15.0, True),  # past 6 vCPUs the power budget is spent: one bucket
-        (0.99, 1.0, False),
-        (2.99, 3.0, False),
-        (5.99, 6.0, False),
+        (0.0, "0.10"),
+        (0.99, "0.10"),
+        (1.0, "0.20"),
+        (2.99, "0.20"),
+        (3.0, "0.40"),
+        (5.99, "0.40"),
+        (6.0, "0.80"),
+        (15.0, "0.80"),  # past 6 vCPUs the power budget is spent: one bucket
     ],
 )
 def test_the_usual_speed_is_of_probes_under_the_same_load(
-    tmp_path, probe, seeded, now, same
+    tmp_path, probe, load, factor
 ):
-    usual_speed(0.01, load=f"{seeded:.2f}")
+    # Each load bucket with a usual time of its own: 10, 20, 40 and 80 ms.
+    seed(
+        *(
+            probe_line(seconds, load=seeded) * 20
+            for seconds, seeded in [(0.01, 0.5), (0.02, 2), (0.04, 4), (0.08, 8)]
+        )
+    )
     repo = make_repo(tmp_path / "proj")
 
-    _, line = probed(repo, **probe(0.02, now))
+    _, line = probed(repo, **probe(0.1, load))
 
-    assert line[8] == ("0.50" if same else "-")
+    assert line[8] == factor
 
 
-def test_the_usual_speed_is_the_fast_tenth_of_the_probes(tmp_path, probe):
-    # 2 of 20 at 10 ms, the rest at 40: the 10th percentile is 10 ms, the median 40.
-    seed(probe_line(0.01) * 2, probe_line(0.04) * 18)
+@pytest.mark.parametrize(
+    ("seeded", "load", "factor"),
+    [
+        ([(0.01, 0.5)], 4, "0.50"),  # the only bucket with a usual time
+        ([(0.01, 8)], 0.5, "0.50"),  # a busier bucket, with none below
+        ([(0.01, 0.5), (0.04, 8)], 2, "0.50"),  # a quieter bucket before a busier
+        ([(0.04, 0.5), (0.01, 4)], 8, "0.50"),  # the nearest of the quieter ones
+    ],
+    ids=["only", "busier", "quieter first", "nearest"],
+)
+def test_a_load_with_no_usual_speed_borrows_the_nearest_loads(
+    tmp_path, probe, seeded, load, factor
+):
+    seed(*(probe_line(seconds, load=at) * 20 for seconds, at in seeded))
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.02, load))
+
+    assert line[8] == factor
+
+
+def test_the_usual_speed_is_the_median_of_the_probes(tmp_path, probe):
+    # 9 of 20 at 10 ms, 11 at 40: the median is 40 ms, the fastest tenth 10.
+    seed(probe_line(0.01) * 9, probe_line(0.04) * 11)
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.08))
+
+    assert line[8] == "0.50"
+
+
+def test_a_probe_faster_than_usual_reads_as_the_usual_speed(tmp_path, probe):
+    usual_speed(0.01)
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.005))
+
+    assert line[8] == "1.00"
+
+
+def alert_state(**state):
+    """Write machine-speed's state beside the speed file."""
+    path = machinespeed.alert_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(state.pop("text", None) or json.dumps(state))
+
+
+def first_cell(index=0):
+    """The kept usual times' key for the job's first core under load bucket index."""
+    return f"{min(os.sched_getaffinity(0))}:{index}"
+
+
+def test_a_probe_is_judged_against_the_usual_time_machine_speed_kept(tmp_path, probe):
+    # The kept time, 10 ms, though the last days' probes say 40.
+    usual_speed(0.04)
+    alert_state(usual={first_cell(): 0.01})
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.02))
+
+    assert line[8] == "0.50"
+
+
+def test_a_kept_usual_time_judges_with_no_probes_left(tmp_path, probe):
+    alert_state(usual={first_cell(): 0.01})
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.02))
+
+    assert line[8] == "0.50"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"text": "{not json"},
+        {"text": "[1]"},
+        {"usual": "fast"},
+        {"usual": {"first": 0.04}},
+        {"usual": {first_cell(): "fast"}},
+        {"usual": {first_cell(): 0}},
+        {"usual": {first_cell(): True}},
+        {"text": f'{{"usual": {{"{first_cell()}": Infinity}}}}'},
+        {"usual": {first_cell(): 10**400}},  # too large for a float
+    ],
+    ids=[
+        "torn",
+        "a list",
+        "no map",
+        "no cell",
+        "a word",
+        "zero",
+        "true",
+        "inf",
+        "huge",
+    ],
+)
+def test_a_kept_usual_time_that_makes_no_sense_is_ignored(tmp_path, probe, state):
+    usual_speed(0.01)
+    alert_state(**state)
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.02))
+
+    assert line[8] == "0.50"
+
+
+def reading(minutes_ago, factor=0.1):
+    when = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    return {"at": when.isoformat(), "factor": factor}
+
+
+def test_a_probe_during_a_slow_spell_is_marked_and_judged(tmp_path, probe):
+    usual_speed(0.01)
+    alert_state(slow=True, readings=[reading(30), reading(19)])
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.05))
+
+    assert (line[7], line[8]) == ("spell", "0.20")
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"slow": False, "readings": [reading(1)]},
+        {"slow": True, "readings": [reading(1), reading(21)]},  # cron's probes stopped
+        {"slow": True, "readings": []},
+        {"slow": True},
+        {"slow": True, "readings": [{"at": "soon"}]},
+    ],
+    ids=["no spell", "stale", "no readings", "no list", "no time"],
+)
+def test_a_probe_outside_a_fresh_slow_spell_isnt_marked(tmp_path, probe, state):
+    usual_speed(0.01)
+    alert_state(**state)
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.05))
+
+    assert (line[7], line[8]) == ("fake", "0.20")
+
+
+def test_probes_from_before_a_reset_dont_count(tmp_path, probe):
+    usual_speed(0.01, age=120)
+    alert_state(reset=(datetime.now(UTC) - timedelta(seconds=60)).isoformat())
+    repo = make_repo(tmp_path / "proj")
+
+    _, line = probed(repo, **probe(0.02))
+
+    assert line[8] == "-"
+
+
+def test_probes_since_a_reset_count(tmp_path, probe):
+    usual_speed(0.01, age=30)
+    alert_state(reset=(datetime.now(UTC) - timedelta(seconds=60)).isoformat())
     repo = make_repo(tmp_path / "proj")
 
     _, line = probed(repo, **probe(0.02))
@@ -483,6 +653,18 @@ def test_a_run_counts_at_the_speed_of_the_newest_probe(tmp_path):
     ), line
     assert logged_speed("proj", "nap") == "0.40"
     assert len(speed_lines()) == 2  # the job's end took no probe of its own
+
+
+def test_a_run_counts_at_the_speed_of_a_probe_from_a_slow_spell(tmp_path):
+    seed(
+        probe_line(factor="0.90", age=240),
+        probe_line(factor="0.40", age=120, mark="spell"),
+    )
+    repo = make_repo(tmp_path / "proj", promise("nap", "^true", TINY))
+
+    heavy(repo, "true")
+
+    assert logged_speed("proj", "nap") == "0.40"
 
 
 def test_a_newer_probe_of_unknown_speed_gives_way_to_a_known_one(tmp_path):

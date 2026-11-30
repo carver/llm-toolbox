@@ -322,7 +322,7 @@ The builder's and the brief review's choices:
 
 - The factor is from process time, not wall time. This guest's kernel has CONFIG_PARAVIRT_TIME_ACCOUNTING unset, so stolen time is charged to the running task (kernel/sched/core.c, update_rq_clock_task), and both kinds of host throttling, a lower clock and a descheduled vCPU, slow `time.process_time()`; wall time also counts in-guest preemption, which is load, not speed. The wall time is logged only.
 - The probe is a function using locals (module-level code ran 32 to 49 ms, a function about 8 ms), run once to warm up and then 3 times, the median counting: about 30 ms a job at the usual speed.
-- The usual time is the fastest tenth (10th percentile, nearest rank) of the last 3 days' probes, from at least 20, of one machine (hostname, cores and MemTotal to the nearest GiB, in the file's name, so a sandbox recreated on other hardware starts again), one vCPU and one load bucket. At 300 to 700 probes a day, the file's trim past 4000 lines to 2000 keeps the window; with 16 vCPUs and 4 buckets, a cell fills only where the probes land often.
+- (Since 2026-11-30 the median of the probes that weren't slow: machine-speed's entry "The usual speed is the median of the probes that weren't slow".) The usual time is the fastest tenth (10th percentile, nearest rank) of the last 3 days' probes, from at least 20, of one machine (hostname, cores and MemTotal to the nearest GiB, in the file's name, so a sandbox recreated on other hardware starts again), one vCPU and one load bucket. At 300 to 700 probes a day, the file's trim past 4000 lines to 2000 keeps the window; with 16 vCPUs and 4 buckets, a cell fills only where the probes land often.
 - The probe takes the least busy vCPU of the job's cores over that second, the lowest of a tie, so it competes with no task on its vCPU and the probes gather on fewer cells. The load leaves out the host's steal, which is the throttling the factor is there to show, and heavy's own CPU time over the second. For an `--alone` job the second is outside its seconds but holds its slot; its start reuses the last sample of its wait, which covers the second before it, so only the end pays.
 - The speed file's lines carry each probe's factor, as a ninth column, so a later job reads it rather than judge the probe again. The child holds its lock from heavy: heavy takes it and passes the descriptor on, so a job ending while a child runs starts none, and the tests wait for a child by waiting for the lock. The tests turn the child off (`HEAVY_SPEED_AFTER_EXIT=0`, read only while `PERF_PROMISES_DIR` is set) except where they wait for it.
 - The probes live in llm-toolbox's git common dir, `perf-promises/speed-<machine>.tsv`, beside the logs and shared with the owner's host through the mount; a probe or file that fails is at most the job's one note.
@@ -364,9 +364,9 @@ The builder's and the brief review's choices:
 - `machine-speed probe` writes heavy's speed file, so cron's probes give heavy a recent speed for a long job on an idle machine too, which 04f5573 left counting at its raw time. The alert judges cron's own probes only, from its state beside the speed file, so the streak's spacing is cron's.
 - A new slow spell within 3 hours of the last slow email waits the cap out while it lasts, then mails; a spell that ends first mails nothing, nor its recovery. So the worst case is a slow and a recovery email every 3 hours, which the daily cap holds to 4.
 - The email goes through the email skill's `send_email.py`, called by path with its output captured, since it prints the address; a failure is logged as its error's class, tried again at most hourly, and shown on the status line as `(mail failed)`. The address is `git config --global llm-toolbox.newsEmail`, as skills-news's; the credentials come from the login shell's environment (`bash -lc`). llm-toolbox is public, so neither is in it.
-- The status line shows the newest probe of the last 15 minutes whose speed is known, any probe's, rounded down to a tenth, so `0.4x` is never shown beside a factor of 0.5 or more. It always prints one line and exits 0, since Claude Code blanks the bar on a non-zero exit or no output, and refreshes every 60 s (`refreshInterval`), since its events stop while a session is idle.
+- (Since 2026-11-30 the median of cron's last three probes: the entry "The status line is the median of cron's last three probes".) The status line shows the newest probe of the last 15 minutes whose speed is known, any probe's, rounded down to a tenth, so `0.4x` is never shown beside a factor of 0.5 or more. It always prints one line and exits 0, since Claude Code blanks the bar on a non-zero exit or no output, and refreshes every 60 s (`refreshInterval`), since its events stop while a session is idle.
 - `install.py` adds the cron line and the status line only in the sandbox (SANDBOX_VM_ID or /etc/sandbox-secrets.sh), where the credentials and cron live, and sets the status line only when none is set.
-- Limits, said in `-h`: throttling that lasts past the speed file's 3-day window becomes the usual speed; new hardware is a new machine, silent until its cells fill; a sandbox recreate loses the crontab and settings until install.py runs again.
+- Limits, said in `-h` (the first no longer holds: the 2026-11-30 entry below): throttling that lasts past the speed file's 3-day window becomes the usual speed; new hardware is a new machine, silent until its cells fill; a sandbox recreate loses the crontab and settings until install.py runs again.
 
 ### A slow spell is one line in `heavy status`, `heavy waits` and the session start (2026-11-26)
 
@@ -380,6 +380,43 @@ That reverses the entry above's "no session-start message" for this one line: th
 - The factor is that probe's, shown as `Nx slower` (1 over it, rounded) and as the factor.
 - `heavy status` prints it as its first line. `heavy waits` prints it on stderr, since its stdout is one line, or JSON, that scripts and the overnight gate read; `--until-open` the same, once. The session start puts it first among perf-promises' lines, for the owner and the agent.
 - Reading it must never fail what prints it: a missing or broken state is no line.
+
+### The usual speed is the median of the probes that weren't slow (2026-11-30)
+
+The host held the CPU at 400 MHz (PROCHOT) from 2026-11-28 06:10 PST until a reboot on 2026-11-30 11:50 PST, and the speed factor failed twice.
+On 2026-11-29 23:45 PST machine-speed mailed "machine back to 0.97x" while the probe still took 86 ms against a healthy 8 or 16: the throttled, idle machine read a load of 1 to 3 busy vCPUs, so 98 of its 146 throttled probes landed in vCPU 0's "1-3" cell, which held 24 healthy ones, and after 41 hours that cell's fastest tenth was a throttled time. The 3-day limit `-h` gave was for a cell that fills evenly.
+After the reboot the status line read `cpu 0.5x`, then `cpu 0.9x`, for two probes that both took 15.7 ms: the cell held 9 fast probes (about 8 ms) among 90, then 91, and the 10th percentile, nearest rank, is the 9th of 90 and the 10th of 91.
+A healthy machine has those two speeds, about 2.2 times apart, and they are the whole machine's: 45 rounds of the loop on vCPUs 0, 4, 8 and 12, 0.6 s apart, read about 5 ms on all four, then about 2.2 ms on all four, and back, together (2026-11-30 12:07 PST, at a load average of 0.25). So P-cores against E-cores doesn't explain it, probing more vCPUs wouldn't steady it, and against the fast end the slower speed read 0.45 to 0.57x, across the status line's 0.5x: the `cpu 0.4x slow` beside a full-clock loop that the 2026-11-26 entry on the 270 s promise records.
+The owner, asked for ways "to make the cpu readout more stable" and offered these: "yes, build A + B + C".
+
+- A: the usual time is the median of a cell's probes, and the factor is 1.0 at most. Replayed over the live file's probes, cell by cell, healthy probes reading 0.5x or above went from 67 of 214 to 211 of 214.
+- B: slow probes stay out of the usual time, those "logged factor under 0.25, or taken during an open slow spell", at the cost the owner accepted: "A permanent slowdown never becomes 'usual' without a manual reset command", which is `machine-speed reset`.
+- C: the status line shows the median of the last three cron probes (its own entry, below).
+
+The builder's and the brief review's choices:
+
+- The median, not the 75th percentile the brief review proposed for a cell whose fast share nears half: this throttle was 5.5 times slower than the slower healthy speed, 0.18x against a median, and a slower reference moves that toward the alert's 0.25x; in the 3-6 and 6+ buckets the healthy 90th percentile is 25 to 35 ms. The cost is in `uncertainties.md`.
+- A and B go in together: replayed, a median that counts slow probes is poisoned sooner than the fastest tenth (78 of 121 throttled probes read 0.5x or above).
+- A probe taken during a slow spell is logged with the mark `spell`, its factor as ever; a job's end still reads it, the usual time doesn't. A spell counts for this while its newest reading, of known speed or not, is at most 20 minutes old (the warning line's 20 minutes), so a crontab lost mid-spell marks nothing for good.
+- machine-speed keeps each cell's last usual time in its state, bringing it up to date at every probe outside a spell, and every probe is judged against the kept one first. The brief's first draft only froze the usual times while a spell was open, and the brief review's replay showed the next throttle unseen: only vCPU 0's cells ever hold 20 probes, the "1-3" cell would hold 5 healthy ones once the throttled probes were wiped, a cell of unknown speed opens no spell, and its probes of unknown speed count, so it fills with throttled ones in 100 minutes. A kept time outlasts its probes: a cell few probes land in, days of sleep (the window is wall-clock), the speed file's trim, a spell of any length.
+- A cell with no usual time is judged against the nearest bucket's of its vCPU that has one, the quieter first. Healthy medians by bucket, over every vCPU, were 15.7, 15.6, 14.6 and 22.5 ms (302, 98, 29 and 28 probes), 1.4x apart at most against the alert's 4x. So cron's probe is judged when throttling moves it into a cell it rarely visits, and a recovery is seen from a cell that had no usual time when the spell began: no spell is stuck open.
+- `reset` ends any spell with no mail, forgets the kept times and readings, and sets a time before which no probe counts. `probe` and `reset` hold a lock from loading the state to saving it: a probe's mail can take 120 s, and a reset meanwhile would be overwritten.
+- `MACHINE_SPEED_NOW` is the module's clock too (under `PERF_PROMISES_DIR`): a probe's line and a spell's freshness go by it, so the tests' clock covers both.
+- A kept time that makes no sense (a state torn, hand-edited or from another version) is ignored entry by entry, and the last days' probes judge.
+- Limits, said in `-h`: a slowdown between 0.25x and 0.5x starts no spell and counts, so one that lasts becomes usual (the owner's thresholds); one past 4x that is the new normal reads as slow until `reset`; where no cron probes, as on the host, nothing is kept and the last 3 days judge alone.
+- Not built: `heavy speed` prints the last 3 days' medians, not the kept times. A host-side cron writing the real clock speed to the mount (offered as D) would replace the inference, and waits on A to C proving too little.
+
+### The status line is the median of cron's last three probes (2026-11-30)
+
+The status line showed the newest probe of known speed, any probe's, so it moved with every probe: `cpu 0.5x` at 11:55 PST on 2026-11-30 and `cpu 0.9x` at 12:00, for the same 15.7 ms (the entry above).
+The owner chose C of that entry's three: the median of the last 3 cron probes, with 10 minutes of lag accepted "against throttling that lasts hours".
+
+The builder's and the brief review's choices:
+
+- It reads the readings machine-speed's `probe` keeps in its state, those of known speed from the last 15 minutes, and takes the median of the newest three. It no longer reads the speed file: heavy's job-end probes come in bursts within seconds, on other vCPUs, and three of those are one moment, not 15 minutes.
+- Of two readings it shows the lower (the brief review's: the mean of 0.17 and 1.0 is `cpu 0.5x`, not slow), and of one that one.
+- Where cron runs no `probe`, as on the host or after a sandbox recreate until install.py runs, the line is `cpu ?`, where heavy's probes fed it before. `-h` says so.
+- `slow` under 0.5x, the rounding down to a tenth and `(mail failed)` stay.
 
 ## pipefail-lint
 

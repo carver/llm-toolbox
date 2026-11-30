@@ -628,10 +628,11 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   job probes inline at its start and end. The probe
   gives the machine's speed
   factor, its usual time over its time now, since the host can throttle the
-  VM's CPU where the sandbox can't see it: the usual time is the fastest tenth of the
+  VM's CPU where the sandbox can't see it: the usual time is the median of the
   last 3 days' probes on this machine, this vCPU and this load bucket (under 1,
   1-3, 3-6 or 6+ busy vCPUs, since load alone halves the loop's speed on this
-  power-bound VM), from 20 at least, kept beside the perf promises' logs.
+  power-bound VM) that weren't slow, from 20 at least, kept beside the perf
+  promises' logs.
   `heavy speed` prints them; `$HEAVY_SPEED_PROBE` stands in for the loop's time
   and the load in the tests, and `$HEAVY_SPEED_AFTER_EXIT=0` turns the child
   off there. A job
@@ -957,9 +958,13 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `git config --global llm-toolbox.newsEmail`, prints neither, and logs a
   failure by its error's class. `machine-speed line` is Claude Code's status
   line, which `install.py` sets in the sandbox when none is set: `cpu 0.9x`,
-  `cpu 0.4x slow` under 0.5x, from the newest probe of the last 15 minutes whose
-  speed is known, even when a newer one's isn't, `cpu ?` with none, and
-  `(mail failed)` while a mail it owes has failed. While a slow spell is open
+  `cpu 0.4x slow` under 0.5x, the median of the cron job's last three probes of
+  known speed from the last 15 minutes, `cpu ?` with none, and
+  `(mail failed)` while a mail it owes has failed. It keeps each load's usual
+  time, the median of the last 3 days' probes that weren't slow (under 0.25x,
+  or during a slow spell), so throttling never becomes the usual speed;
+  `machine-speed reset` takes the speed from now on as usual, for a slowdown
+  that is here to stay. While a slow spell is open
   and cron's newest probe of known speed is at most 20 minutes old and under
   1/3x (3x slower), `heavy status`, `heavy waits` (on stderr) and
   `perf-promises --session-start` lead with one line:

@@ -11,18 +11,18 @@ start and end of an `--alone` one, and bin/machine-speed probes from cron every 
 minutes, pinned to vCPU 0, to mail the owner when the machine stays slow; a job's end
 is judged by the newest probe of the last RECENT_SECONDS whose factor is known
 (latest), and the speed factor is the probe's usual process time over its process time
-now: 1.0 is the usual speed, 0.4 is 2.5 times slower. Process time, since this guest's
-kernel charges stolen time to the running
-task (CONFIG_PARAVIRT_TIME_ACCOUNTING is unset), so both kinds of host throttling, a
-lower clock and a descheduled vCPU, slow it, where wall time also counts in-guest
-load. The wall time is logged only.
+now, 1.0 at most: 1.0 is the usual speed, 0.4 is 2.5 times slower. Process time, since
+this guest's kernel charges stolen time to the running task
+(CONFIG_PARAVIRT_TIME_ACCOUNTING is unset), so both kinds of host throttling, a lower
+clock and a descheduled vCPU, slow it, where wall time also counts in-guest load. The
+wall time is logged only.
 
 Load slows the probe too: this VM is power-bound, its 16 vCPUs an i7-1260P's 8 P-core
 threads and 8 E-cores on one power budget, and the probe took about 16 ms at a load
 average of 1.5 against 8 ms on a quiet machine (2026-11-26). So the probe is judged
 against probes taken on the same vCPU under the same load. It runs pinned to one vCPU
 of the job's cores, the least busy over the HEAVY_POLL seconds before it (the lowest
-of a tie), so P-cores and E-cores each get their own usual time. The load is the whole
+of a tie), each vCPU with its own usual time. The load is the whole
 machine's busy vCPUs over those seconds, from /proc/stat (HEAVY_STAT in the tests),
 less the host's steal, which is throttling rather than load, and less heavy's own CPU
 time; heavy's own last sample of /proc/stat stands in for the wait when it covers
@@ -34,12 +34,27 @@ too low a bucket and read as a slow machine. Its bucket is under 1, 1 to 3, 3 to
 6 or more busy vCPUs: past about 6 the power budget is spent. The guest can't see a
 busy hyperthread sibling, so probes within a bucket stay somewhat noisy.
 
-The usual time is the fast end of the recent probes on this machine, this vCPU and
-this bucket: the BASELINE_SHARE nearest-rank percentile of the process times of the
-last BASELINE_DAYS days, from at least BASELINE_PROBES of them; with fewer, or with no
-load known, the factor is unknown (None). A machine is its hostname, core count and
-memory (MemTotal, to the nearest GiB), in the file's name, so a sandbox recreated on
-other hardware starts its own. `heavy speed` prints the usual times (table).
+The usual time is the middle of the recent probes on this machine, this vCPU and
+this bucket (a cell): the BASELINE_SHARE nearest-rank percentile, the median, of the
+process times of the last BASELINE_DAYS days, from at least BASELINE_PROBES of them.
+The median, since a healthy machine has two speeds about 2.2 times apart, every vCPU
+switching together within seconds (2026-11-30): against the fast end, which this
+was until then, the slower one read as 0.45 to 0.57x. A probe that was slow doesn't
+count: one judged under SLOW, or taken while bin/machine-speed's cron probes hold a
+slow spell open (in_spell), which is logged with the mark SPELL. So throttling can't
+become the usual time; before, 41 hours of it did, and machine-speed mailed that the
+machine was back while the host still held it at 400 MHz (2026-11-29). machine-speed
+keeps each cell's last usual time in its state (alert_file's `usual`, brought up to
+date by its every probe outside a spell: refreshed), and a probe is judged against
+the kept one first (usuals), so a usual time outlasts its probes: a cell few probes
+land in, days of sleep, a spell of any length. A cell with neither is judged against
+the nearest bucket of its vCPU that has one, the quieter first (nearest): healthy
+medians differ by 1.4x at most between buckets, and most cells never see 20 probes.
+With none, or with no load known, the factor is unknown (None). The state's `reset`,
+which `machine-speed reset` sets, is a time before which no probe counts. A machine
+is its hostname, core count and memory (MemTotal, to the nearest GiB), in the file's
+name, so a sandbox recreated on other hardware starts its own. `heavy speed` prints
+the usual times of the last days' probes (table).
 
 The file is `perf-promises/speed-<machine>.tsv` in the git common dir of the
 llm-toolbox checkout holding this module, beside perf-promises' logs, or
@@ -47,14 +62,16 @@ llm-toolbox checkout holding this module, beside perf-promises' logs, or
 probe, appended in one write: its time (ISO, UTC), wall seconds, process seconds, the
 steal share of the job's cores over the job (`-` when not measured), the job's cores,
 the vCPU the probe ran on, the load (`-` when unknown), `probe`, or `fake` for a
-line HEAVY_SPEED_PROBE made, and the factor (`-` when unknown; a line from before it
-has none). Past TRIM_AT lines it is cut to its newest KEEP.
+line HEAVY_SPEED_PROBE made, or `spell` for one taken during a slow spell, and the
+factor (`-` when unknown; a line from before it has none). Past TRIM_AT lines it is
+cut to its newest KEEP.
 HEAVY_SPEED_PROBE names a file holding `SECONDS [LOAD]`, which stand in for the
 probe's seconds, wall and process both, and the load before it (default 0), on the
 job's first core, with no wait and no pinning; it is read only while PERF_PROMISES_DIR
 is set, and only then do `fake` lines count toward the usual time, so a test's fakes
 can't move a real baseline. HEAVY_SPEED_AFTER_EXIT=0 starts no child, read only
-while PERF_PROMISES_DIR is set too.
+while PERF_PROMISES_DIR is set too, as is MACHINE_SPEED_NOW, an ISO time that stands
+in for now (clock).
 
 Nothing here raises: a probe or a file that fails is a Reading with a problem, for
 the job's one note."""
@@ -82,7 +99,9 @@ LOOPS = 300_000
 TRIES = 3  # timed runs, after one to warm up; the median counts
 BASELINE_DAYS = 3
 BASELINE_PROBES = 20
-BASELINE_SHARE = 0.1
+BASELINE_SHARE = 0.5
+SLOW = 0.25  # a probe under this doesn't count toward the usual time; the alert's too
+SPELL = "spell"  # the mark of a probe taken during a slow spell
 # The load buckets' lower edges, in busy vCPUs: under 1, 1 to 3, 3 to 6, 6 or more.
 EDGES = (1, 3, 6)
 BUCKETS = ("under 1", "1-3", "3-6", "6+")
@@ -106,10 +125,18 @@ class Reading(NamedTuple):
     load: float | None = None  # busy vCPUs the probe was judged under, when known
 
 
-def latest(now=None, within=RECENT_SECONDS):
-    """The newest probe of the last `within` seconds that counts (no fakes, unless
-    HEAVY_SPEED_PROBE is read) and whose factor is known, as logged: a Reading of
-    its factor and its age; with none, a Reading of an unknown factor."""
+def clock():
+    """Now, or MACHINE_SPEED_NOW's ISO time while PERF_PROMISES_DIR is set (the
+    tests)."""
+    fake = os.environ.get("PERF_PROMISES_DIR") and os.environ.get("MACHINE_SPEED_NOW")
+    return datetime.fromisoformat(fake) if fake else datetime.now(UTC)
+
+
+def latest(now=None):
+    """The newest probe of the last RECENT_SECONDS (no fakes, unless
+    HEAVY_SPEED_PROBE is read; one from a slow spell included) whose factor is
+    known, as logged: a Reading of its factor and its age; with none, a Reading of
+    an unknown factor."""
     try:
         path = speed_file()
         if path is None:
@@ -120,11 +147,11 @@ def latest(now=None, within=RECENT_SECONDS):
             return Reading(None)
     except Exception as error:  # noqa: BLE001 - a probe must never fail a job
         return Reading(None, problem=why(error))
-    now = now or datetime.now(UTC)
-    since = now - timedelta(seconds=within)
+    now = now or clock()
+    since = now - timedelta(seconds=RECENT_SECONDS)
     for raw in reversed(text.splitlines()):
         parts = raw.split("\t")
-        if len(parts) < 8 or parts[7] not in marks():
+        if len(parts) < 8 or parts[7] not in marks() | {SPELL}:
             continue
         try:
             when = datetime.fromisoformat(parts[0])
@@ -329,6 +356,77 @@ def alert_file():
     return None if path is None else path.with_name(path.stem + ".alert.json")
 
 
+def alert_state():
+    """bin/machine-speed's state, or {} when there is none or it can't be read."""
+    try:
+        found = json.loads(alert_file().read_text())
+    except Exception:  # noqa: BLE001 - a probe must never fail a job
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def in_spell(state, now):
+    """Whether the state holds a slow spell open and its newest reading is at most
+    SPELL_FRESH seconds old: a spell left open by a cron job that stopped is none."""
+    if state.get("slow") is not True:
+        return False
+    try:
+        newest = datetime.fromisoformat(state["readings"][-1]["at"])
+        return (now - newest).total_seconds() <= SPELL_FRESH
+    except Exception:  # noqa: BLE001 - a state that makes no sense holds no spell
+        return False
+
+
+def kept(state):
+    """{(vCPU, bucket): seconds} of the usual times the state keeps, `usual`'s
+    `"VCPU:BUCKET": seconds`, without the entries that make no sense."""
+    usual = state.get("usual")
+    found = {}
+    for name, seconds in usual.items() if isinstance(usual, dict) else ():
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            continue
+        try:
+            vcpu, index = map(int, name.split(":"))
+            seconds = float(seconds)
+        except (ValueError, OverflowError):  # an integer too large for a float
+            continue
+        if math.isfinite(seconds) and seconds > 0:
+            found[vcpu, index] = seconds
+    return found
+
+
+def window(path, now, state):
+    """{(vCPU, bucket): seconds}: the usual time (usual) of each cell's probes in the
+    file at path, for the cells that have one."""
+    found = {}
+    for cell, times in probes(path, now, state).items():
+        base = usual(times)
+        if base is not None:
+            found[cell] = base
+    return found
+
+
+def usuals(path, now, state):
+    """{(vCPU, bucket): seconds}: what a probe is judged against in each cell, the
+    usual time the state keeps, else that of the cell's probes (window)."""
+    return window(path, now, state) | kept(state)
+
+
+def refreshed(state, now=None):
+    """The state's `usual` brought up to date: every cell whose probes give a usual
+    time (window) set to it, the others kept as they were."""
+    path = speed_file()
+    found = {} if path is None else window(path, now or clock(), state)
+    return {f"{vcpu}:{index}": s for (vcpu, index), s in (kept(state) | found).items()}
+
+
+def nearest(found, vcpu, index):
+    """The usual time of vCPU's load bucket index among found, else of its nearest
+    bucket that has one, the quieter ones first; None with none."""
+    order = [index, *range(index - 1, -1, -1), *range(index + 1, len(BUCKETS))]
+    return next((found[vcpu, at] for at in order if (vcpu, at) in found), None)
+
+
 def slow_warning(now=None):
     """One loud line while bin/machine-speed's cron probes hold a slow spell open (3
     probes in a row under 0.25x, each judged under its own load, until 3 at 0.5x or
@@ -352,7 +450,7 @@ def slow_warning(now=None):
         if not known or not 0 < known[-1]["factor"] < SLOW_SHOWN:
             return None
         factor = known[-1]["factor"]
-        now = now or datetime.now(UTC)
+        now = now or clock()
         if (
             now - datetime.fromisoformat(known[-1]["at"])
         ).total_seconds() > SPELL_FRESH:
@@ -367,14 +465,21 @@ def slow_warning(now=None):
     )
 
 
-def probes(path, now):
-    """{(vCPU, bucket): [process seconds]} of the probes of the last BASELINE_DAYS
-    days that count toward the usual time: no fakes, unless HEAVY_SPEED_PROBE is read."""
+def probes(path, now, state):
+    """{(vCPU, bucket): [process seconds]} of the probes that count toward the usual
+    time: those of the last BASELINE_DAYS days, and since the state's `reset` if it
+    has one, that weren't slow, so neither judged under SLOW nor taken during a slow
+    spell (marked SPELL); no fakes, unless HEAVY_SPEED_PROBE is read. A probe of
+    unknown speed counts."""
     try:
         text = path.read_text(errors="replace")
     except FileNotFoundError:
         return {}
     since = now - timedelta(days=BASELINE_DAYS)
+    try:
+        since = max(since, datetime.fromisoformat(state["reset"]))
+    except (KeyError, TypeError, ValueError):
+        pass
     found = {}
     for raw in text.splitlines():
         parts = raw.split("\t")
@@ -383,9 +488,10 @@ def probes(path, now):
         try:
             when, process = datetime.fromisoformat(parts[0]), float(parts[2])
             key = int(parts[5]), bucket(float(parts[6]))
+            slow = len(parts) > 8 and parts[8] != "-" and float(parts[8]) < SLOW
         except ValueError:
             continue
-        if when.tzinfo is not None and when >= since and process > 0:
+        if when.tzinfo is not None and when >= since and process > 0 and not slow:
             found.setdefault(key, []).append(process)
     return found
 
@@ -406,10 +512,11 @@ def usual(times):
 
 def measure(cpus, steal=None, stoppable=False):
     """Probe on one of cpus, judge it against the usual time of that vCPU under the
-    same load and log it: a Reading. steal is the job's steal share of its cores,
-    when known. With stoppable, a stop (an error carrying `signum`, as heavy's
-    signal handler raises) is raised rather than read, so a stop before a job starts
-    stops heavy as it would without the probe."""
+    same load (usuals; its nearest load's when its own has none: nearest) and log
+    it, marked SPELL during a slow spell: a Reading, its factor 1.0 at most. steal
+    is the job's steal share of its cores, when known. With stoppable, a stop (an
+    error carrying `signum`, as heavy's signal handler raises) is raised rather than
+    read, so a stop before a job starts stops heavy as it would without the probe."""
     try:
         vcpu, load, wall, process = taken(cpus)
     except Exception as error:  # a probe must never fail a job
@@ -420,11 +527,12 @@ def measure(cpus, steal=None, stoppable=False):
         path = speed_file()
         if path is None:
             return Reading(None, wall, process)
-        now = datetime.now(UTC)
+        now, state = clock(), alert_state()
         base = None
         if load is not None:
-            base = usual(probes(path, now).get((vcpu, bucket(load)), []))
-        factor = None if base is None or process <= 0 else base / process
+            base = nearest(usuals(path, now, state), vcpu, bucket(load))
+        factor = None if base is None or process <= 0 else min(1.0, base / process)
+        mark = "fake" if faked() else "probe"
         fields = [
             now.isoformat(timespec="seconds"),
             f"{wall:.6f}",
@@ -433,7 +541,7 @@ def measure(cpus, steal=None, stoppable=False):
             cores.span(sorted(cpus)),
             str(vcpu),
             "-" if load is None else f"{load:.2f}",
-            "fake" if faked() else "probe",
+            SPELL if in_spell(state, now) else mark,
             "-" if factor is None else f"{factor:.2f}",
         ]
         blocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
@@ -453,7 +561,7 @@ def table(now=None):
     path = speed_file()
     if path is None:
         return "heavy speed: no git dir to keep the probes in, so none are kept."
-    found = probes(path, now or datetime.now(UTC))
+    found = probes(path, now or clock(), alert_state())
     if not found:
         return f"heavy speed: no probes in the last {BASELINE_DAYS} days ({path})."
 
@@ -470,9 +578,9 @@ def table(now=None):
     widths = [max(len(row[col]) for row in rows) for col in range(len(rows[0]))]
     header = (
         "heavy speed: the probe's usual process time on each vCPU under each load"
-        " (busy vCPUs in the second before it), the fastest tenth of the last"
-        f" {BASELINE_DAYS} days' probes, from at least {BASELINE_PROBES}; the probes"
-        f" in brackets ({path})."
+        " (busy vCPUs in the second before it), the median of the last"
+        f" {BASELINE_DAYS} days' probes that weren't slow, from at least"
+        f" {BASELINE_PROBES}; the probes in brackets ({path})."
     )
     lines = [header]
     lines += [

@@ -4,11 +4,14 @@ status line. The tests run the tool as a process with the probe's time faked
 clock set (MACHINE_SPEED_NOW) and the mail sent to a fake script
 (MACHINE_SPEED_SENDER) that writes each message to a file; no test sends mail."""
 
+import fcntl
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -109,12 +112,29 @@ def proc_stat(busy, steal, idle=1000):
 
 
 def usual():
-    """20 probes of 10 ms on vCPU 0 under no load: the cron probe's usual speed."""
+    """20 probes of 10 ms on vCPU 0 under no load, a minute before START: the cron
+    probe's usual speed."""
+    seed(probe_line(0.01) * 20)
+
+
+def probe_line(seconds):
+    when = (START - timedelta(minutes=1)).isoformat(timespec="seconds")
+    return f"{when}\t{seconds}\t{seconds}\t-\t0\t0\t0.00\tfake\t-\n"
+
+
+def seed(*lines):
     path = machinespeed.speed_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    when = datetime.now(UTC).isoformat(timespec="seconds")
-    line = f"{when}\t0.01\t0.01\t-\t0\t0\t0.00\tfake\t-\n"
-    path.write_text(line * 20)
+    path.write_text("".join(lines))
+
+
+def state():
+    return json.loads(machinespeed.alert_file().read_text())
+
+
+def marks():
+    lines = machinespeed.speed_file().read_text().splitlines()
+    return [line.split("\t")[7] for line in lines]
 
 
 def subject(mail):
@@ -225,7 +245,7 @@ def test_a_failed_mail_is_retried_hourly_and_shown_on_the_line(faked_machine):
     done = probes(run, [0.2] * 3)
     assert "SMTPAuthenticationError" in done.stdout
     assert ADDRESS not in done.stdout + done.stderr
-    line = run("line", 10, MACHINE_SPEED_NOW="")
+    line = run("line", 10)
     assert line.stdout == "cpu 0.2x slow (mail failed)\n"
 
     fail(False)
@@ -233,7 +253,7 @@ def test_a_failed_mail_is_retried_hourly_and_shown_on_the_line(faked_machine):
     assert mails() == []
     probes(run, [0.2], start=70)
     assert len(mails()) == 1
-    assert run("line", 70, MACHINE_SPEED_NOW="").stdout == "cpu 0.2x slow\n"
+    assert run("line", 70).stdout == "cpu 0.2x slow\n"
 
 
 def test_a_failed_send_counts_toward_the_day_cap(faked_machine):
@@ -254,7 +274,7 @@ def test_a_spell_that_ends_unsent_leaves_no_failure_behind(faked_machine):
     probes(run, [0.2] * 3)  # fails at 10 min
     fail(False)
     probes(run, [1.0] * 3, start=15)  # the spell ends, unsent
-    assert run("line", 25, MACHINE_SPEED_NOW="").stdout == "cpu 1.0x\n"
+    assert run("line", 25).stdout == "cpu 1.0x\n"
     probes(run, [0.2] * 3, start=30)  # a new spell, within the hour
     assert [subject(m) for m in mails()] == [
         f"{socket.gethostname()}: machine at 0.20x its usual speed"
@@ -293,16 +313,173 @@ def test_a_probe_that_cannot_run_exits_1(faked_machine):
     assert len(done.stderr.splitlines()) == 1
 
 
-def seed(*lines):
-    path = machinespeed.speed_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(lines))
+def test_a_probe_keeps_each_loads_usual_time(faked_machine):
+    run, _, _ = faked_machine
+    probes(run, [1.0])
+    assert state()["usual"] == {"0:0": 0.01}
+
+    seed(probe_line(0.02) * 20)
+    probes(run, [1.0], start=5)
+    assert state()["usual"] == {"0:0": 0.02}
+
+
+def test_a_usual_time_is_kept_when_its_probes_are_gone(faked_machine):
+    run, _, _ = faked_machine
+    probes(run, [1.0])
+    seed(probe_line(0.02) * 18)  # 19 with the next probe's: one short of 20
+
+    probes(run, [0.5], start=5)
+
+    assert state()["usual"] == {"0:0": 0.01}
+    assert state()["readings"][-1]["factor"] == 0.5
+
+
+def test_a_slow_spell_keeps_the_usual_times_it_began_with(faked_machine):
+    run, mails, _ = faked_machine
+    probes(run, [0.1, 0.1, 0.1])
+    # Slow for so long that only slow probes are left, as the file's trim would
+    # leave it: they are the speed now, not the usual one.
+    seed(probe_line(0.1) * 20)
+
+    probes(run, [0.1, 0.1, 0.1], start=15)
+
+    assert state()["usual"] == {"0:0": 0.01}
+    assert state()["readings"][-1]["factor"] == pytest.approx(0.1)
+    assert [subject(mail).split(": ")[1] for mail in mails()] == [
+        "machine at 0.10x its usual speed"
+    ]
+    done = probes(run, [1.0, 1.0, 1.0], start=30)
+    assert "back to 1.00x" in done.stdout
+
+
+def test_probes_during_a_slow_spell_are_marked(faked_machine):
+    run, _, _ = faked_machine
+
+    probes(run, [1.0])
+    alert = machinespeed.alert_file()
+    alert.write_text(json.dumps(state() | {"slow": True, "since": START.isoformat()}))
+    probes(run, [1.0, 1.0, 1.0], start=5)
+
+    # After the usual speed's 20 lines. The spell ends with its second probe, the
+    # third in a row at the usual speed, so the one after it is none of the spell's.
+    assert marks()[20:] == ["fake", "spell", "spell", "fake"]
+
+
+def test_reset_takes_the_speed_from_now_on_as_usual(faked_machine):
+    run, mails, _ = faked_machine
+    probes(run, [0.1, 0.1, 0.1])
+
+    done = run("reset", 15)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    (said,) = done.stdout.splitlines()
+    assert "20" in said
+    after = state()
+    assert (after["slow"], after["usual"], after["readings"]) == (False, {}, [])
+    assert after["reset"] == (START + timedelta(minutes=15)).isoformat()
+    # The probes from before it no longer count, so the speed is unknown: no spell.
+    done = probes(run, [0.1, 0.1, 0.1], start=20)
+    assert done.stdout == ""
+    assert [r["factor"] for r in state()["readings"]] == [None, None, None]
+    assert len(mails()) == 1
+
+
+def test_reset_owes_no_mail(faked_machine):
+    run, mails, fail = faked_machine
+    fail(True)
+    probes(run, [0.1, 0.1, 0.1])
+    assert (state()["owed"], state()["failed"]) == ("slow", "SMTPAuthenticationError")
+    fail(False)
+
+    run("reset", 15)
+
+    assert (state()["owed"], state()["failed"]) == (None, None)
+    assert "(mail failed)" not in run("line", 15).stdout
+    assert mails() == []
+
+
+def test_reset_with_nowhere_to_keep_its_state_says_so(tmp_path):
+    # A copy outside any git checkout, and no PERF_PROMISES_DIR.
+    for folder in ("bin", "lib"):
+        shutil.copytree(ROOT / folder, tmp_path / folder)
+    env = {k: v for k, v in os.environ.items() if k != "PERF_PROMISES_DIR"}
+
+    done = subprocess.run(
+        [str(tmp_path / "bin" / "machine-speed"), "reset"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert len(done.stderr.splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("command", "changed"),
+    [("reset", lambda: "reset" in state()), ("probe", lambda: len(readings()) == 2)],
+    ids=["reset", "probe"],
+)
+def test_one_run_at_a_time_changes_the_state(faked_machine, command, changed):
+    run, _, _ = faked_machine
+    probes(run, [1.0])
+    alert = machinespeed.alert_file()
+    lock = alert.with_name(f".{alert.name}.lock")
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # as a run that is mailing holds it
+        waiting = subprocess.Popen([str(TOOL), command], env=run.env)
+        try:
+            deadline = time.monotonic() + 20
+            while not opened(waiting.pid, lock):
+                assert time.monotonic() < deadline, f"{command} never opened the lock"
+                time.sleep(0.01)
+            assert not changed()
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
+            assert waiting.wait(timeout=20) == 0
+    assert changed()
+
+
+def readings():
+    return state()["readings"]
+
+
+def opened(pid, path):
+    """Whether process pid holds path open."""
+    try:
+        fds = list(Path(f"/proc/{pid}/fd").iterdir())
+    except OSError:
+        return False
+    return any(fd.is_symlink() and os.readlink(fd) == str(path) for fd in fds)
+
+
+def test_an_unknown_command_is_a_usage_error():
+    done = subprocess.run(
+        [str(TOOL), "rest"], capture_output=True, text=True, check=False
+    )
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "`probe`, `line` or `reset`" in done.stderr
 
 
 def logged(factor, minutes_ago):
     when = datetime.now(UTC) - timedelta(minutes=minutes_ago)
     stamp = when.isoformat(timespec="seconds")
     return f"{stamp}\t0.02\t0.02\t-\t0\t0\t2.00\tprobe\t{factor}\n"
+
+
+def cron(*readings):
+    """machine-speed's state with cron's probes, each (factor, minutes ago), the
+    oldest first."""
+    now = datetime.now(UTC)
+    kept = [
+        {"at": (now - timedelta(minutes=ago)).isoformat(), "factor": factor}
+        for factor, ago in readings
+    ]
+    path = machinespeed.alert_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"readings": kept}))
 
 
 def line(stdin='{"model": {"id": "x"}}'):
@@ -317,42 +494,107 @@ def line(stdin='{"model": {"id": "x"}}'):
 
 
 @pytest.mark.parametrize(
-    ("factor", "shown"),
-    [("0.93", "cpu 0.9x"), ("1.07", "cpu 1.0x"), ("0.50", "cpu 0.5x")],
+    ("factors", "shown"),
+    [
+        ([0.2, 0.93, 1.0], "cpu 0.9x"),
+        ([1.0, 0.2, 0.93], "cpu 0.9x"),
+        ([0.93, 1.0, 0.2], "cpu 0.9x"),  # one slow probe doesn't move it
+        ([0.2, 0.2, 0.93], "cpu 0.2x slow"),
+        ([0.1, 0.1, 0.1, 0.9, 0.9], "cpu 0.9x"),  # the last three, not all five
+        ([1.0, 1.0, 1.0], "cpu 1.0x"),
+        ([0.5, 0.5, 0.5], "cpu 0.5x"),
+        ([0.49, 0.49, 0.49], "cpu 0.4x slow"),
+    ],
 )
-def test_the_line_shows_the_newest_probes_speed(factor, shown):
-    seed(logged("0.10", 9), logged(factor, 2))
+def test_the_line_shows_the_median_of_crons_last_three_probes(factors, shown):
+    cron(*((factor, 2 * (len(factors) - at)) for at, factor in enumerate(factors)))
     done = line()
     assert (done.returncode, done.stdout) == (0, shown + "\n")
 
 
-def test_the_line_shows_an_older_known_probe_when_the_newest_is_unknown():
-    seed(logged("0.90", 10), logged("-", 1))
+@pytest.mark.parametrize(
+    ("readings", "shown"),
+    [
+        ([(0.93, 1)], "cpu 0.9x"),
+        ([(1.0, 6), (0.17, 1)], "cpu 0.1x slow"),  # of two, the lower
+        ([(0.17, 6), (1.0, 1)], "cpu 0.1x slow"),
+    ],
+    ids=["one", "two, slow last", "two, slow first"],
+)
+def test_the_line_shows_what_it_has_of_fewer_than_three_probes(readings, shown):
+    cron(*readings)
+    assert line().stdout == shown + "\n"
+
+
+def test_the_line_passes_over_probes_of_unknown_speed():
+    cron((0.9, 12), (0.9, 9), (0.2, 6), (None, 3), (None, 1))
     assert line().stdout == "cpu 0.9x\n"
 
 
-def test_the_line_says_slow_under_half_speed():
-    seed(logged("0.49", 1))
-    assert line().stdout == "cpu 0.4x slow\n"
+def test_the_line_passes_over_probes_older_than_15_minutes():
+    cron((0.1, 17), (0.1, 16), (0.9, 1))
+    assert line().stdout == "cpu 0.9x\n"
 
 
 @pytest.mark.parametrize(
-    "lines",
-    [[], [logged("0.90", 16)], [logged("-", 1)]],
-    ids=["no probes", "stale", "no baseline"],
+    ("seconds", "shown"), [(15 * 60, "cpu 0.9x"), (15 * 60 + 1, "cpu ?")]
 )
-def test_the_line_is_a_question_mark_without_a_recent_known_speed(lines):
-    seed(*lines)
+def test_the_line_counts_a_probe_up_to_15_minutes_old_by_its_clock(seconds, shown):
+    path = machinespeed.alert_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"readings": [{"at": START.isoformat(), "factor": 0.9}]})
+    )
+    clock = (START + timedelta(seconds=seconds)).isoformat()
+
+    done = subprocess.run(
+        [str(TOOL), "line"],
+        env=os.environ | {"MACHINE_SPEED_NOW": clock},
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert done.stdout == shown + "\n"
+
+
+def test_the_line_is_of_crons_probes_not_of_a_jobs():
+    seed(logged("0.10", 2), logged("0.10", 1), logged("0.10", 0))
+    cron((0.9, 1))
+    assert line().stdout == "cpu 0.9x\n"
+
+
+@pytest.mark.parametrize(
+    "readings",
+    [None, [], [(0.9, 16)], [(None, 1)]],
+    ids=["no state", "no probes", "stale", "unknown"],
+)
+def test_the_line_is_a_question_mark_without_a_recent_known_speed(readings):
+    seed(logged("0.90", 1))  # a job's probe, which the line doesn't read
+    if readings is not None:
+        cron(*readings)
     done = line()
     assert (done.returncode, done.stdout) == (0, "cpu ?\n")
 
 
-def test_the_line_survives_a_broken_alert_file():
-    seed(logged("0.90", 1))
-    path = machinespeed.speed_file()
-    path.with_name(path.stem + ".alert.json").write_text("{not json")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "[1]",
+        '{"readings": 5}',
+        '{"readings": [5, {"factor": 0.9}, {"at": "soon", "factor": 0.9}]}',
+        '{"readings": [{"at": "2026-11-26T18:00:00", "factor": 0.9}]}',
+    ],
+    ids=["torn", "a list", "no list", "no times", "no zone"],
+)
+def test_the_line_survives_a_broken_alert_file(text):
+    machinespeed.alert_file().parent.mkdir(parents=True, exist_ok=True)
+    machinespeed.alert_file().write_text(text)
     done = line(stdin="")
-    assert (done.returncode, done.stdout) == (0, "cpu 0.9x\n")
+    assert (done.returncode, done.stdout) == (0, "cpu ?\n")
 
 
 @pytest.mark.parametrize("broken", ["missing", "raises"])
@@ -378,6 +620,7 @@ def test_help_is_the_docstring():
     assert done.returncode == 0
     assert "machine-speed probe" in done.stdout
     assert "machine-speed line" in done.stdout
+    assert "machine-speed reset" in done.stdout
 
 
 # The slow spell's warning in `heavy status`, `heavy waits` and the session start.

@@ -958,8 +958,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `git config --global llm-toolbox.newsEmail`, prints neither, and logs a
   failure by its error's class. `machine-speed line` is Claude Code's status
   line, which `install.py` sets in the sandbox when none is set: `cpu 0.9x`,
-  `cpu 0.4x slow` under 0.5x, from the newest probe of the last 15 minutes whose
-  speed is known, even when a newer one's isn't, `cpu ?` with none, and
+  `cpu 0.4x slow` under 0.5x, the median of the cron job's last three probes of
+  known speed from the last 15 minutes, `cpu ?` with none, and
   `(mail failed)` while a mail it owes has failed. It keeps each load's usual
   time, the median of the last 3 days' probes that weren't slow (under 0.25x,
   or during a slow spell), so throttling never becomes the usual speed;

@@ -132,8 +132,8 @@ def clock():
     return datetime.fromisoformat(fake) if fake else datetime.now(UTC)
 
 
-def latest(now=None, within=RECENT_SECONDS):
-    """The newest probe of the last `within` seconds (no fakes, unless
+def latest(now=None):
+    """The newest probe of the last RECENT_SECONDS (no fakes, unless
     HEAVY_SPEED_PROBE is read; one from a slow spell included) whose factor is
     known, as logged: a Reading of its factor and its age; with none, a Reading of
     an unknown factor."""
@@ -148,7 +148,7 @@ def latest(now=None, within=RECENT_SECONDS):
     except Exception as error:  # noqa: BLE001 - a probe must never fail a job
         return Reading(None, problem=why(error))
     now = now or clock()
-    since = now - timedelta(seconds=within)
+    since = now - timedelta(seconds=RECENT_SECONDS)
     for raw in reversed(text.splitlines()):
         parts = raw.split("\t")
         if len(parts) < 8 or parts[7] not in marks() | {SPELL}:

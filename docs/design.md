@@ -364,7 +364,7 @@ The builder's and the brief review's choices:
 - `machine-speed probe` writes heavy's speed file, so cron's probes give heavy a recent speed for a long job on an idle machine too, which 04f5573 left counting at its raw time. The alert judges cron's own probes only, from its state beside the speed file, so the streak's spacing is cron's.
 - A new slow spell within 3 hours of the last slow email waits the cap out while it lasts, then mails; a spell that ends first mails nothing, nor its recovery. So the worst case is a slow and a recovery email every 3 hours, which the daily cap holds to 4.
 - The email goes through the email skill's `send_email.py`, called by path with its output captured, since it prints the address; a failure is logged as its error's class, tried again at most hourly, and shown on the status line as `(mail failed)`. The address is `git config --global llm-toolbox.newsEmail`, as skills-news's; the credentials come from the login shell's environment (`bash -lc`). llm-toolbox is public, so neither is in it.
-- The status line shows the newest probe of the last 15 minutes whose speed is known, any probe's, rounded down to a tenth, so `0.4x` is never shown beside a factor of 0.5 or more. It always prints one line and exits 0, since Claude Code blanks the bar on a non-zero exit or no output, and refreshes every 60 s (`refreshInterval`), since its events stop while a session is idle.
+- (Since 2026-11-30 the median of cron's last three probes: the entry "The status line is the median of cron's last three probes".) The status line shows the newest probe of the last 15 minutes whose speed is known, any probe's, rounded down to a tenth, so `0.4x` is never shown beside a factor of 0.5 or more. It always prints one line and exits 0, since Claude Code blanks the bar on a non-zero exit or no output, and refreshes every 60 s (`refreshInterval`), since its events stop while a session is idle.
 - `install.py` adds the cron line and the status line only in the sandbox (SANDBOX_VM_ID or /etc/sandbox-secrets.sh), where the credentials and cron live, and sets the status line only when none is set.
 - Limits, said in `-h` (the first no longer holds: the 2026-11-30 entry below): throttling that lasts past the speed file's 3-day window becomes the usual speed; new hardware is a new machine, silent until its cells fill; a sandbox recreate loses the crontab and settings until install.py runs again.
 
@@ -405,6 +405,18 @@ The builder's and the brief review's choices:
 - A kept time that makes no sense (a state torn, hand-edited or from another version) is ignored entry by entry, and the last days' probes judge.
 - Limits, said in `-h`: a slowdown between 0.25x and 0.5x starts no spell and counts, so one that lasts becomes usual (the owner's thresholds); one past 4x that is the new normal reads as slow until `reset`; where no cron probes, as on the host, nothing is kept and the last 3 days judge alone.
 - Not built: `heavy speed` prints the last 3 days' medians, not the kept times. A host-side cron writing the real clock speed to the mount (offered as D) would replace the inference, and waits on A to C proving too little.
+
+### The status line is the median of cron's last three probes (2026-11-30)
+
+The status line showed the newest probe of known speed, any probe's, so it moved with every probe: `cpu 0.5x` at 11:55 PST on 2026-11-30 and `cpu 0.9x` at 12:00, for the same 15.7 ms (the entry above).
+The owner chose C of that entry's three: the median of the last 3 cron probes, with 10 minutes of lag accepted "against throttling that lasts hours".
+
+The builder's and the brief review's choices:
+
+- It reads the readings machine-speed's `probe` keeps in its state, those of known speed from the last 15 minutes, and takes the median of the newest three. It no longer reads the speed file: heavy's job-end probes come in bursts within seconds, on other vCPUs, and three of those are one moment, not 15 minutes.
+- Of two readings it shows the lower (the brief review's: the mean of 0.17 and 1.0 is `cpu 0.5x`, not slow), and of one that one.
+- Where cron runs no `probe`, as on the host or after a sandbox recreate until install.py runs, the line is `cpu ?`, where heavy's probes fed it before. `-h` says so.
+- `slow` under 0.5x, the rounding down to a tenth and `(mail failed)` stay.
 
 ## pipefail-lint
 

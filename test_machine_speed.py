@@ -469,6 +469,19 @@ def logged(factor, minutes_ago):
     return f"{stamp}\t0.02\t0.02\t-\t0\t0\t2.00\tprobe\t{factor}\n"
 
 
+def cron(*readings):
+    """machine-speed's state with cron's probes, each (factor, minutes ago), the
+    oldest first."""
+    now = datetime.now(UTC)
+    kept = [
+        {"at": (now - timedelta(minutes=ago)).isoformat(), "factor": factor}
+        for factor, ago in readings
+    ]
+    path = machinespeed.alert_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"readings": kept}))
+
+
 def line(stdin='{"model": {"id": "x"}}'):
     return subprocess.run(
         [str(TOOL), "line"],
@@ -481,42 +494,107 @@ def line(stdin='{"model": {"id": "x"}}'):
 
 
 @pytest.mark.parametrize(
-    ("factor", "shown"),
-    [("0.93", "cpu 0.9x"), ("1.07", "cpu 1.0x"), ("0.50", "cpu 0.5x")],
+    ("factors", "shown"),
+    [
+        ([0.2, 0.93, 1.0], "cpu 0.9x"),
+        ([1.0, 0.2, 0.93], "cpu 0.9x"),
+        ([0.93, 1.0, 0.2], "cpu 0.9x"),  # one slow probe doesn't move it
+        ([0.2, 0.2, 0.93], "cpu 0.2x slow"),
+        ([0.1, 0.1, 0.1, 0.9, 0.9], "cpu 0.9x"),  # the last three, not all five
+        ([1.0, 1.0, 1.0], "cpu 1.0x"),
+        ([0.5, 0.5, 0.5], "cpu 0.5x"),
+        ([0.49, 0.49, 0.49], "cpu 0.4x slow"),
+    ],
 )
-def test_the_line_shows_the_newest_probes_speed(factor, shown):
-    seed(logged("0.10", 9), logged(factor, 2))
+def test_the_line_shows_the_median_of_crons_last_three_probes(factors, shown):
+    cron(*((factor, 2 * (len(factors) - at)) for at, factor in enumerate(factors)))
     done = line()
     assert (done.returncode, done.stdout) == (0, shown + "\n")
 
 
-def test_the_line_shows_an_older_known_probe_when_the_newest_is_unknown():
-    seed(logged("0.90", 10), logged("-", 1))
+@pytest.mark.parametrize(
+    ("readings", "shown"),
+    [
+        ([(0.93, 1)], "cpu 0.9x"),
+        ([(1.0, 6), (0.17, 1)], "cpu 0.1x slow"),  # of two, the lower
+        ([(0.17, 6), (1.0, 1)], "cpu 0.1x slow"),
+    ],
+    ids=["one", "two, slow last", "two, slow first"],
+)
+def test_the_line_shows_what_it_has_of_fewer_than_three_probes(readings, shown):
+    cron(*readings)
+    assert line().stdout == shown + "\n"
+
+
+def test_the_line_passes_over_probes_of_unknown_speed():
+    cron((0.9, 12), (0.9, 9), (0.2, 6), (None, 3), (None, 1))
     assert line().stdout == "cpu 0.9x\n"
 
 
-def test_the_line_says_slow_under_half_speed():
-    seed(logged("0.49", 1))
-    assert line().stdout == "cpu 0.4x slow\n"
+def test_the_line_passes_over_probes_older_than_15_minutes():
+    cron((0.1, 17), (0.1, 16), (0.9, 1))
+    assert line().stdout == "cpu 0.9x\n"
 
 
 @pytest.mark.parametrize(
-    "lines",
-    [[], [logged("0.90", 16)], [logged("-", 1)]],
-    ids=["no probes", "stale", "no baseline"],
+    ("seconds", "shown"), [(15 * 60, "cpu 0.9x"), (15 * 60 + 1, "cpu ?")]
 )
-def test_the_line_is_a_question_mark_without_a_recent_known_speed(lines):
-    seed(*lines)
+def test_the_line_counts_a_probe_up_to_15_minutes_old_by_its_clock(seconds, shown):
+    path = machinespeed.alert_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"readings": [{"at": START.isoformat(), "factor": 0.9}]})
+    )
+    clock = (START + timedelta(seconds=seconds)).isoformat()
+
+    done = subprocess.run(
+        [str(TOOL), "line"],
+        env=os.environ | {"MACHINE_SPEED_NOW": clock},
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert done.stdout == shown + "\n"
+
+
+def test_the_line_is_of_crons_probes_not_of_a_jobs():
+    seed(logged("0.10", 2), logged("0.10", 1), logged("0.10", 0))
+    cron((0.9, 1))
+    assert line().stdout == "cpu 0.9x\n"
+
+
+@pytest.mark.parametrize(
+    "readings",
+    [None, [], [(0.9, 16)], [(None, 1)]],
+    ids=["no state", "no probes", "stale", "unknown"],
+)
+def test_the_line_is_a_question_mark_without_a_recent_known_speed(readings):
+    seed(logged("0.90", 1))  # a job's probe, which the line doesn't read
+    if readings is not None:
+        cron(*readings)
     done = line()
     assert (done.returncode, done.stdout) == (0, "cpu ?\n")
 
 
-def test_the_line_survives_a_broken_alert_file():
-    seed(logged("0.90", 1))
-    path = machinespeed.speed_file()
-    path.with_name(path.stem + ".alert.json").write_text("{not json")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "[1]",
+        '{"readings": 5}',
+        '{"readings": [5, {"factor": 0.9}, {"at": "soon", "factor": 0.9}]}',
+        '{"readings": [{"at": "2026-11-26T18:00:00", "factor": 0.9}]}',
+    ],
+    ids=["torn", "a list", "no list", "no times", "no zone"],
+)
+def test_the_line_survives_a_broken_alert_file(text):
+    machinespeed.alert_file().parent.mkdir(parents=True, exist_ok=True)
+    machinespeed.alert_file().write_text(text)
     done = line(stdin="")
-    assert (done.returncode, done.stdout) == (0, "cpu 0.9x\n")
+    assert (done.returncode, done.stdout) == (0, "cpu ?\n")
 
 
 @pytest.mark.parametrize("broken", ["missing", "raises"])

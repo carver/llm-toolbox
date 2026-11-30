@@ -298,6 +298,40 @@ def test_the_mail_names_the_steal_between_probes(faked_machine):
     assert "steal 25%" in mail["body"]  # 250 of 1000 more ticks a core
 
 
+def owed_a_mail_at_unknown_speed(faked_machine, known):
+    """A slow spell whose mail failed, then a probe an hour on whose speed is unknown
+    (no usual time left to judge it by), with the earlier readings' speeds known or
+    not: that probe's run."""
+    run, _, fail = faked_machine
+    fail(True)
+    probes(run, [0.2, 0.2, 0.1])
+    fail(False)
+    seed()
+    kept = state()
+    kept["usual"] = {}
+    if not known:
+        kept["readings"] = [r | {"factor": None} for r in kept["readings"]]
+    machinespeed.alert_file().write_text(json.dumps(kept))
+    return run("probe", 75, 0.2)
+
+
+def test_a_mail_owed_at_unknown_speed_gives_the_last_known_speed(faked_machine):
+    done = owed_a_mail_at_unknown_speed(faked_machine, known=True)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    assert state()["readings"][-1]["factor"] is None
+    (mail,) = faked_machine[1]()  # the newest of 0.2, 0.2 and 0.1
+    assert subject(mail) == f"{socket.gethostname()}: machine at 0.10x its usual speed"
+
+
+def test_a_mail_owed_with_no_known_speed_says_so(faked_machine):
+    done = owed_a_mail_at_unknown_speed(faked_machine, known=False)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    (mail,) = faked_machine[1]()
+    assert subject(mail) == f"{socket.gethostname()}: machine at ?x its usual speed"
+
+
 def test_a_probe_that_cannot_run_exits_1(faked_machine):
     run, _, _ = faked_machine
     probe = Path(run.env["HEAVY_SPEED_PROBE"])

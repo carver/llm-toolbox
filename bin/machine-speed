@@ -255,22 +255,26 @@ def may_mail(state, moment):
 
 
 def compose(state):
+    """The owed mail's subject and body. The speed they give is the newest reading's
+    whose speed is known: a mail can wait for a retry or a cap past readings whose
+    speed isn't. With none known, `?x`."""
     import machinespeed
 
     host = socket.gethostname()
     readings = state["readings"]
-    factor = readings[-1]["factor"]
+    known = [r["factor"] for r in readings if r["factor"] is not None]
+    speed = f"{known[-1]:.2f}x" if known else "?x"
     if state["owed"] == "slow":
-        subject = f"{host}: machine at {factor:.2f}x its usual speed"
+        subject = f"{host}: machine at {speed} its usual speed"
         opening = (
             f"{host} has run at under {machinespeed.SLOW}x its usual speed in its"
             f" last {STREAK}"
             f" probes, since {local(when(state['since']))}."
         )
     else:
-        subject = f"{host}: machine back to {factor:.2f}x"
+        subject = f"{host}: machine back to {speed}"
         opening = (
-            f"{host} is back to {factor:.2f}x its usual speed, after a slow spell"
+            f"{host} is back to {speed} its usual speed, after a slow spell"
             f" since {local(when(state['since']))}."
         )
     lines = [opening, "", "Its last probes (cron's, every 5 minutes, on vCPU 0):"]

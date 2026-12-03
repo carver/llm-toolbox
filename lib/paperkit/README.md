@@ -61,7 +61,7 @@ Write one sentence per line, so diffs and merges go sentence by sentence. Never 
 | `#pct("exp1.same.hits")` | 90% | a count as a whole percent |
 | `#ci("exp1.same.hits")` | 90% (78–96%) | one cell's rate with its 95% Wilson interval |
 | `#claim("text", (keys...), test)` | nothing, when it holds | wording that depends on the numbers |
-| `#data-table("exp1-table")` | a table | inside `#figure(...)`, captioned and labelled |
+| `#data-table("exp1-table")` | a table | inside `#figure(...)`, captioned and labeled |
 | `#data-figure("exp1-figure", width: 100%)` | the figure | the same |
 | `#data-text("exp1.prompt")` | the text, verbatim | prompts in an appendix |
 | `#todo[...]` | red TODO | anything still to write |
@@ -144,7 +144,7 @@ cell = ["model", "prompt_hash"]             # the fields one cell's rows share
 figure_font = "Old Standard TT"             # the figures' font (put its files in paper/fonts/)
 ```
 
-A key paperkit doesn't know is an error, so a misspelt rule can't go quietly unchecked.
+A key paperkit doesn't know is an error, so a misspelled rule can't go quietly unchecked.
 
 A build over `page_cap` adds a report for cutting it back: each line of the PDF past the cap, with the `paper.typ` line it comes from (`paper.typ:41`; found by matching the PDF's line against paper.typ's, which works because the paper keeps one sentence per line), the blank space at the bottom of each page before References, and the short last lines of paragraphs, each with its `paper.typ` line, where a few words cut save a line.
 

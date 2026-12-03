@@ -231,7 +231,7 @@ Left open for the owner (the design review's other suggestions, each of which ch
 the design above or the trust the queue works on): a full HEAVY_QUIET_SECONDS window
 beside a holder; one outside run at a time, under a marker `heavy status` could show;
 quick jobs that yield to an ordinary head they've passed for a minute; a limit on the
-wait that gives up the place; the HEAVY_QUICK_* knobs honoured only with a private
+wait that gives up the place; the HEAVY_QUICK_* knobs honored only with a private
 HEAVY_DIR; landings ahead of quick jobs that joined the front before them.
 
 ### A queue entry whose first line isn't whole is cleared (2026-11-23)
@@ -557,7 +557,7 @@ CHECK_SECONDS_EXIT beside CHECK_QUEUE_EXIT, and exits with it when what it would
 queue takes seconds; the gate runs it again with `heavyqueue.turn(quick=True)`. The
 check already decides there what it needs and why, and filedrawer's "seconds" rule
 reads the check slot, which only its check knows. A check that never uses the new
-exit, and a gate that doesn't set it, keep the old behaviour, so nothing breaks
+exit, and a gate that doesn't set it, keep the old behavior, so nothing breaks
 either way.
 
 Passed over:
@@ -663,7 +663,7 @@ secret, such as filedrawer's `ops/smoke-staging eval`, still runs.
 
 BASH_ENV goes too: it names `/etc/sandbox-persistent.sh`, which sources the secrets
 file, so every bash a check started had them back (a review of the plan found it).
-The other way, a variable the persistent file's secrets block would honour, came
+The other way, a variable the persistent file's secrets block would honor, came
 later, below; BASH_ENV stays stripped as well.
 
 The secrets file also exports EBAY_CERT_ID, eBay's client secret, whose name no part
@@ -970,13 +970,13 @@ and from this warning when two subjects match.
 ### build-state sweep searches for stale text and records it (2026-11-10)
 
 /build's step 2 gave the builder a raw rg to run over the workspace for text a
-behaviour change made stale. In a three-commit build (retrospective, 2026-11-10) it
+behavior change made stale. In a three-commit build (retrospective, 2026-11-10) it
 was skipped for the first two commits, and a skill kept saying "Nothing records a
 search" after a search log landed; nothing recorded whether the sweep ran. The owner's
 design: `build-state sweep TERM...` runs that rg from the workspace root, prints the
 hits, capped, and records the terms and HEAD in the build's state; finish warns, never
 refuses, of each commit since the base after the last sweep, or of a build with none,
-saying a build that changes no described behaviour may ignore it.
+saying a build that changes no described behavior may ignore it.
 
 A review of the plan changed the rg and the warning (choices made in the build, not
 the owner's):
@@ -1004,7 +1004,7 @@ the owner's):
   another repo's paper texts and a generated .jsonl, and cut 175 more; the counts
   still name the files a stale copy may sit in, for the cost of a line each.
 - Fix commits after the sweep don't count, though a spec-gap fix may change described
-  behaviour: counting them would make nearly every build warn, through its review's
+  behavior: counting them would make nearly every build warn, through its review's
   fixes and refactor.
 - A term too common to read is set aside (2026-11-24). /build has the sweep search
   the tool's name beside its old phrases, and on 2026-11-24 three names
@@ -1050,7 +1050,7 @@ checked every one against the digest and the raw log:
 | sonnet, with the user's turns and the longer list of non-findings | 82 | 28 | 3 (4%) | 12 | 1, 2, 3, 4, 5 |
 
 Baseline (the errors-first retrospective): 1 the main session's length; 2
-filedrawer's hooks ran the main tree's scripts; 3 stale text after behaviour
+filedrawer's hooks ran the main tree's scripts; 3 stale text after behavior
 changes; 4 leaked test processes; 5 benchmarks holding heavy's queue; 6
 session-digest's size; 7 a timing-test margin set too tight.
 
@@ -1774,9 +1774,9 @@ A review of the brief settled the rest:
   lines run out, test lines go before the unchanged-file notes, which are the
   report's reason for #172.
 - Log text is written by whoever writes the PR, a fork's included, so after the
-  matching it is cut to printable characters (colour codes, control, bidi and
+  matching it is cut to printable characters (color codes, control, bidi and
   separator characters out), 200 a line; names go through ci-status's `plain`.
-  GitHub's logs carry a BOM and colour codes written as a literal `^[`, both
+  GitHub's logs carry a BOM and color codes written as a literal `^[`, both
   stripped before matching. nextest prints each FAIL line twice, so lines are
   kept once.
 - The owner revised the note to `<path>: unchanged by this branch`, claiming

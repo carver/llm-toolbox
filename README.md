@@ -1043,7 +1043,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   line of its own; it
   records the terms and HEAD in the build's state. `finish` and `review-prompt`
   warn of each commit, fixes aside, after the last sweep,
-  or of a build with none (a build that changes no described behaviour may
+  or of a build with none (a build that changes no described behavior may
   ignore it). `$BUILD_STATE_WORKSPACE` sets the workspace root, by default the
   folder that holds the repo's main tree.
   The state lives in the git dir; `show` prints it.

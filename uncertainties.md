@@ -17,7 +17,7 @@ A healthy machine runs the speed probe at two speeds about 2.2 times apart
   about 0.45x, `slow` on the status line. Of the 212 probes in vCPU 0's idle cell
   from 2026-11-26 to 11-28, 55 were at the fast speed.
 
-## A load with no usual time borrows its neighbour's (2026-11-30)
+## A load with no usual time borrows its neighbor's (2026-11-30)
 
 - Options: leave it unknown, as before; judge it against the nearest load bucket of
   its vCPU that has a usual time; pool every vCPU's probes of a bucket.

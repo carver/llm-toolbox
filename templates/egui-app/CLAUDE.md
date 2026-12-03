@@ -4,7 +4,7 @@
 
 ## Checking the UI
 
-- Window behaviour: `tests/window.rs` (egui_kittest; step twice before
+- Window behavior: `tests/window.rs` (egui_kittest; step twice before
   asserting, the accessibility tree lags a frame).
 - Anything visual: `gui-shot` (`gui-shot -h`) on **both** `--backend x11`
   and `--backend wayland`; the owner uses GNOME Wayland. Only x11 takes input.

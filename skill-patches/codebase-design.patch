@@ -1,0 +1,47 @@
+# Why: American spellings, so the skill doesn't prime British ones.
+--- a/DEEPENING.md
++++ b/DEEPENING.md
+@@ -34,4 +34,4 @@
+ - Old unit tests on shallow modules become waste once tests at the deepened module's interface exist; delete them.
+ - Write new tests at the deepened module's interface. The **interface is the test surface**.
+ - Tests assert on observable outcomes through the interface, not internal state.
+-- Tests should survive internal refactors, since they describe behaviour, not implementation. If a test has to change when the implementation changes, it's testing past the interface.
++- Tests should survive internal refactors, since they describe behavior, not implementation. If a test has to change when the implementation changes, it's testing past the interface.
+--- a/DESIGN-IT-TWICE.md
++++ b/DESIGN-IT-TWICE.md
+@@ -22,9 +22,9 @@
+ 
+ Prompt each sub-agent with a separate technical brief (file paths, coupling details, dependency category from [DEEPENING.md](DEEPENING.md), what sits behind the seam). The brief is independent of the user-facing problem-space explanation in Step 1. Give each agent a different design constraint:
+ 
+-- Agent 1: "Minimize the interface: aim for 1–3 entry points max. Maximise leverage per entry point."
+-- Agent 2: "Maximise flexibility: support many use cases and extension."
+-- Agent 3: "Optimise for the most common caller: make the default case trivial."
++- Agent 1: "Minimize the interface: aim for 1–3 entry points max. Maximize leverage per entry point."
++- Agent 2: "Maximize flexibility: support many use cases and extension."
++- Agent 3: "Optimize for the most common caller: make the default case trivial."
+ - Agent 4 (if applicable): "Design around ports & adapters for cross-seam dependencies."
+ 
+ Include both [SKILL.md](SKILL.md) vocabulary and GLOSSARY.md vocabulary in the brief so each sub-agent names things consistently with the architecture language and the project's domain language.
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -5,7 +5,7 @@
+ 
+ # Codebase Design
+ 
+-Design **deep modules**: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles wherever code is being designed or restructured. The aim is leverage for callers, locality for maintainers, and testability for everyone.
++Design **deep modules**: a lot of behavior behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles wherever code is being designed or restructured. The aim is leverage for callers, locality for maintainers, and testability for everyone.
+ 
+ ## Glossary
+ 
+@@ -17,9 +17,9 @@
+ 
+ **Implementation**: what's inside a module, its body of code. Distinct from **Adapter**: a thing can be a small adapter with a large implementation (a Postgres repo) or a large adapter with a small implementation (an in-memory fake). Reach for "adapter" when the seam is the topic; "implementation" otherwise.
+ 
+-**Depth**: leverage at the interface. The amount of behaviour a caller (or test) can exercise per unit of interface they have to learn. A module is **deep** when a large amount of behaviour sits behind a small interface, **shallow** when the interface is nearly as complex as the implementation.
++**Depth**: leverage at the interface. The amount of behavior a caller (or test) can exercise per unit of interface they have to learn. A module is **deep** when a large amount of behavior sits behind a small interface, **shallow** when the interface is nearly as complex as the implementation.
+ 
+-**Seam** _(Michael Feathers)_: a place where you can alter behaviour without editing in that place; the *location* at which a module's interface lives. Where to put the seam is its own design decision, distinct from what goes behind it. _Avoid_: boundary (overloaded with DDD's bounded context).
++**Seam** _(Michael Feathers)_: a place where you can alter behavior without editing in that place; the *location* at which a module's interface lives. Where to put the seam is its own design decision, distinct from what goes behind it. _Avoid_: boundary (overloaded with DDD's bounded context).
+ 
+ **Adapter**: a concrete thing that satisfies an interface at a seam. Describes *role* (what slot it fills), not substance (what's inside).
+ 

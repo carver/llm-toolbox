@@ -42,7 +42,7 @@ Read the code at each survivor's line at the run's head (`git show HEAD_SHA:FILE
 4. Messages and formatting.
 
 Pass over:
-- a mutant that changes no behaviour (an equivalent mutant), or only the wording of a message;
+- a mutant that changes no behavior (an equivalent mutant), or only the wording of a message;
 - code whose tests skip on the runner: `bin/web-shot` and `bin/gui-shot` (no browser or display), `bin/paper`'s pdftotext path and its web page conversion (no pandoc), and `heavy`'s lane sharing (its tests need 4 cores);
 - code an open worktree or branch is changing (`git worktree list`), which its own tests may cover soon.
 
@@ -51,7 +51,7 @@ Done when you hold at most 3 gaps, each with the survivors that show it and one 
 
 ## 4. File each gap
 
-One issue each on carver/llm-toolbox, titled `Tests: <the behaviour>`, holding:
+One issue each on carver/llm-toolbox, titled `Tests: <the behavior>`, holding:
 - the run's link and head commit;
 - the survivors, as `survived.txt` prints them;
 - what a wrong line would let through;

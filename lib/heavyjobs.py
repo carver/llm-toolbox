@@ -3,8 +3,9 @@ afterwards: which jobs ran beside it, for whom, and how they got in.
 
 Each job a heavy queues or runs outside the queue adds two JSON lines to
 HEAVY_DIR/jobs.jsonl, one as it starts and one as it ends, sharing the job's `id`; a
-job whose heavy was killed leaves only the first. A heavy inside a job adds none: its
-work is the job's.
+job whose heavy was killed leaves only the first; when it is this host's and began
+before this boot (btime in /proc/stat, or the HEAVY_STAT file in the tests), it
+ended by the boot. A heavy inside a job adds none: its work is the job's.
 
 The start line holds when the job joined the queue (`joined`) and started (`at_start`),
 epoch seconds; the process (`session`, `pid`, `proc_start`, `host`, and `parents`, its
@@ -26,6 +27,7 @@ or a bug in writing it, is a note on stderr, and heavy's stop signals wait while
 line is written, so one can't be lost to the record.
 """
 
+import functools
 import json
 import math
 import os
@@ -201,10 +203,30 @@ def running(job):
     return pid is not None and not holder.gone()
 
 
+@functools.cache
+def boot_time():
+    """When this machine last booted, as an epoch time (btime in /proc/stat, or the
+    HEAVY_STAT file, the tests' stand-in); 0 when it can't be read, so no job counts
+    as begun before it."""
+    try:
+        stat = Path(os.environ.get("HEAVY_STAT") or "/proc/stat")
+        for line in stat.read_text().splitlines():
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
 def span_of(job, now):
-    """(start, end) of a job: an unfinished one runs to now."""
+    """(start, end) of a job: an unfinished one runs to now, except one of this host
+    that began before this boot, which ended by the boot."""
     end = number(job.get("at_end"))
-    return job["at_start"], now if end is None else end
+    if end is not None:
+        return job["at_start"], end
+    if job["at_start"] < boot_time() and job.get("host") == socket.gethostname():
+        return job["at_start"], min(now, boot_time())
+    return job["at_start"], now
 
 
 def overlapping(found, start, end, now=None):

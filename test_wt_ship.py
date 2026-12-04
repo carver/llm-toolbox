@@ -2095,17 +2095,17 @@ def test_a_tips_check_that_needs_the_queue_runs_in_a_heavy_job(setup):
     assert (main.parent / "asks").read_text().split() == ["ask"]
 
 
-def record_a_job_beside(holder, started=None):
+def record_a_job_beside(holder, started=None, host=None):
     """Put a job on heavy's record that started a minute ago (or at `started`) and
-    still runs, as a --few-seconds pytest outside the queue would; return its
-    process."""
+    still runs, as a --few-seconds pytest outside the queue would, on this host (or
+    `host`); return its process."""
     alive = holder()
     record = Path(os.environ["HEAVY_DIR"]) / "jobs.jsonl"
     record.parent.mkdir(parents=True, exist_ok=True)
     started = time.time() - 60 if started is None else started
     line = {"v": 1, "id": f"{alive.pid}-1", "at_start": started}
     line |= {"pid": alive.pid, "proc_start": start_time(alive.pid)}
-    line |= {"host": socket.gethostname(), "cwd": "/x", "cmd": "pytest -n 10"}
+    line |= {"host": host or socket.gethostname(), "cwd": "/x", "cmd": "pytest -n 10"}
     line |= {"lane": "normal", "how": "outside", "quick": True}
     record.write_text(json.dumps(line) + "\n")
     return alive
@@ -2132,7 +2132,8 @@ def test_a_check_that_fails_in_a_heavy_job_names_the_jobs_beside_it(setup, holde
 
 def test_a_record_it_cant_read_doesnt_stop_a_failed_checks_cleanup(setup, holder):
     _, main, wt, _ = setup
-    record_a_job_beside(holder, started=-1e300)  # a time no clock can show
+    # A time no clock can show, on another host, so this boot doesn't end it.
+    record_a_job_beside(holder, started=-1e300, host="another-host")
     install_hook(
         main,
         "agent-pre-commit",

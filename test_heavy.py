@@ -2530,6 +2530,41 @@ def test_beside_finds_only_the_pids_job_that_started_since(tmp_path):
     assert len(heavyjobs.beside(tmp_path, 42, since=100.0, now=2000.0)) == 2
 
 
+@pytest.fixture
+def booted(tmp_path, monkeypatch):
+    """This machine booted at BOOTED, as HEAVY_STAT's stand-in for /proc/stat says."""
+    stat = tmp_path / "stat"
+    stat.write_text(f"cpu  1 0 1 1 0 0 0 0 0 0\nbtime {BOOTED}\n")
+    monkeypatch.setenv("HEAVY_STAT", str(stat))
+    heavyjobs.boot_time.cache_clear()
+    yield
+    heavyjobs.boot_time.cache_clear()
+
+
+BOOTED = 1_000_000
+
+
+@pytest.mark.parametrize(
+    ("host", "end"), [(socket.gethostname(), BOOTED), ("another-host", BOOTED + 86400)]
+)
+def test_a_job_of_this_host_lost_before_this_boot_ended_by_the_boot(
+    tmp_path, booted, host, end
+):
+    """A job with no end that began before this boot, on this host, ended by the boot
+    at the latest, so it overlaps no job after it. Another host's job, as the host's
+    sharing this record, and a job lost since the boot may still run to now
+    (test_overlapping_a_time_range_lists_the_jobs_that_ran_in_it)."""
+    now = BOOTED + 86400
+    lost = {"id": "lost", "pid": 999999, "proc_start": "1", "at_start": BOOTED - 3600}
+    lost |= {"cmd": "lost", "host": host}
+    mine = {"id": "me", "pid": 42, "at_start": now - 100, "at_end": now - 50}
+    write_record(tmp_path, lost, mine)
+
+    overlapped = heavyjobs.beside(tmp_path, 42, since=now - 200, now=now)[0]
+    assert overlapped.startswith(f"heavy: {int(end == now)} job")
+    assert heavyjobs.span_of(heavyjobs.jobs(tmp_path)[0], now) == (BOOTED - 3600, end)
+
+
 def test_beside_sums_up_and_lists_only_the_heaviest_jobs(tmp_path):
     mine = {"id": "me", "pid": 42, "at_start": 100.0, "at_end": 200.0}
     others = [
@@ -2727,6 +2762,9 @@ def test_overlapping_a_time_range_lists_the_jobs_that_ran_in_it(box):
         ],
     )
 
+    stat = tmp_path / "stat"
+    stat.write_text("cpu  1 0 1 1 0 0 0 0 0 0\nbtime 0\n")  # booted before them all
+    env = env | {"HEAVY_STAT": str(stat)}
     shown = history(env, "--overlapping", f"{clock(at(2))}..{clock(at(2, 30))}")
     lost = history(env, "--overlapping", clock(at(2, 45)))
 

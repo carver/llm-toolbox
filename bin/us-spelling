@@ -16,10 +16,14 @@ single words (gr(e/a)y, whil(st/e), among(st), judg(e)ment, catalog(ue),
 program(me), learn(t/ed), art(e/i)fact). Words spelled -ise in American too
 (advise, otherwise, enterprise), and both spellings American uses (cancelled,
 cancelling), aren't on it. Matching ignores case and splits identifiers on _ and
-camelCase, so the word in NEXTEST_IN_COLO(U)R is caught. URLs are skipped. In a
-*.patch file only `+` lines and `# Why:` lines count, since the rest is another
-author's text, and a patch is never fixed: edit the installed skill, then run
-`skill-patch save`.
+camelCase, so the word in NEXTEST_IN_COLO(U)R is caught. URLs are skipped, and so
+are a few names that hold a British form and would be wrong spelled otherwise:
+the names of Hugging Face's distilled models (DistilBERT, DistilRoBERTa, DistilGPT2,
+DistilWhisper, DistilBart, also inside TFDistilBertModel), and colo(u)r followed by
+digits, as in tmux's colo(u)r235. Only those forms are spared; the word anywhere else
+is flagged. In a *.patch file only `+` lines and `# Why:` lines count, since the rest
+is another author's text, and a patch is never fixed: edit the installed skill, then
+run `skill-patch save`.
 
 Exceptions are local. Each line of .us-spelling-allow at REPO's root is
 PATH<TAB>STRING<TAB>REASON, and allows the flagged words inside STRING (exact,
@@ -51,7 +55,8 @@ from typing import NamedTuple
 ALLOW_FILE = ".us-spelling-allow"
 PATCH_NOTE = "a patch: edit the installed skill, then run skill-patch save"
 
-# The tables hold American forms only, so this file has no British word to allow.
+# The tables hold American forms only. The one British word in this file, in NAMES
+# below, has its own line in .us-spelling-allow.
 
 # British adds a u before the final r.
 OUR = """
@@ -185,6 +190,17 @@ def build_table() -> dict[str, str]:
 # A word, or each part of an identifier split on _ and camelCase.
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 URL = re.compile(r"https?://[!-~]+|www\.[!-~]+")
+# Names that hold a British form, which the American one would make wrong. Each is a
+# narrow pattern, never the word alone: British spellings are spared only where a
+# reason says why.
+NAMES = re.compile(
+    # Hugging Face's distilled models and their transformers classes.
+    r"Distil(?=BERT|Bert|RoBERTa|GPT|Whisper|BART|Bart)"
+    # Followed by digits, as in tmux's color names (0 to 255), the only spelling
+    # tmux reads.
+    r"|\bcolour(?=\d)"
+)
+SKIP = re.compile(f"{URL.pattern}|{NAMES.pattern}")
 
 
 class Usage(Exception):
@@ -317,7 +333,7 @@ def scan(
     for n, line in enumerate(lines, 1):
         if not counted(path, line):
             continue
-        bare = URL.sub(lambda m: " " * len(m.group()), line)
+        bare = SKIP.sub(lambda m: " " * len(m.group()), line)
         for m in WORD.finditer(bare):
             american = table.get(m.group().lower())
             if american is None:

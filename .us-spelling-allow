@@ -49,3 +49,6 @@ test_us_spelling.py	aeroplane	us-spelling's test data
 test_us_spelling.py	enquiry	us-spelling's test data
 test_us_spelling.py	yoghurt	us-spelling's test data
 test_us_spelling.py	titbit	us-spelling's test data
+test_us_spelling.py	distil	us-spelling's test data
+test_us_spelling.py	Distil	us-spelling's test data
+bin/us-spelling	r"Distil(?=	the pattern that spares names such as DistilBERT

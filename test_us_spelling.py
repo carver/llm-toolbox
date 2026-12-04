@@ -185,6 +185,33 @@ def test_urls_are_skipped(tmp_path):
     assert result.stdout.splitlines() == ["a.md:1: colour -> color"]
 
 
+def test_listed_names_are_left_alone_but_the_word_elsewhere_is_flagged(tmp_path):
+    repo = make_repo(
+        tmp_path,
+        {
+            "a.md": (
+                "DistilBERT, DistilRoBERTa, DistilGPT2 and DistilWhisper.\n"
+                "TFDistilBertModel, DistilBart and DistilBART\n"
+                "set -g status-bg colour235\n"
+                "We distil the data; the colour of it.\n"
+                "Distil it. colour 235\n"
+                "bg_colour1\n"
+            )
+        },
+    )
+
+    result = run(repo)
+
+    assert result.stdout.splitlines() == [
+        "a.md:4: distil -> distill",
+        "a.md:4: colour -> color",
+        "a.md:5: Distil -> Distill",
+        "a.md:5: colour -> color",
+        "a.md:6: colour -> color",
+    ]
+    assert result.returncode == 1
+
+
 def test_fix_writes_the_american_form_in_the_same_case(tmp_path):
     repo = make_repo(
         tmp_path,

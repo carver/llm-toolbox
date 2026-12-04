@@ -184,6 +184,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   families with their inflections, and single words, flagging the British
   spelling of such American words as gray, while and judgment. Identifiers are split on `_` and camelCase,
   URLs skipped, and in a `*.patch` only added lines and the `# Why:` line count.
+  A few names that the American form would make wrong are spared, in those
+  forms alone: distilled models' names (DistilBERT, DistilGPT2) and colo(u)r
+  followed by digits, as in tmux's colo(u)r235.
   `--fix` writes the American form in the same case, except in a patch, which
   needs the installed skill edited and `skill-patch save`. Exceptions are
   local: `.us-spelling-allow` at the repo root holds `PATH<TAB>STRING<TAB>REASON`

@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""A Claude Code hook that names another repo's instruction file when a session works
+there.
+
+Claude Code loads CLAUDE.md and AGENTS.md for the session's own folder only, so a
+session rooted in one repo that works in another, or in that repo's worktree, never
+sees that repo's rules: on 2026-12-04 a session ran bare `pytest` in an llm-toolbox
+worktree, though llm-toolbox's CLAUDE.md says to run tests through ./t. After a call
+that touches such a repo it adds a note naming the file to read:
+
+    This session works in llm-toolbox (via llm-toolbox-wt-x) without its instructions
+    loaded: Read /.../llm-toolbox-wt-x/CLAUDE.md before going on; it holds that repo's
+    rules, such as how to run its tests.
+
+What a call touches: Read, Edit, MultiEdit, Write and NotebookEdit by their file, Grep
+and Glob by their path, and Bash by the event's cwd and the folders lib/maintree.py's
+walk gives its parts (each certain `cd`, and `git -C`). A path counts when it is in a
+git repo or worktree under the workspace (the folder above llm-toolbox, not cache/ or
+keep/ in it, which hold third-party clones) whose repo, by its common git dir, isn't the
+session's: $CLAUDE_PROJECT_DIR's, else that of the first cwd the hook saw for the
+session. A path is judged as given, its links left unresolved: reading
+~/.claude/CLAUDE.md, a link into llm-toolbox, isn't working in llm-toolbox, and a path
+outside the workspace as given gets no note. The file named is in the worktree touched:
+CLAUDE.md, else AGENTS.md, as Claude Code picks; a CLAUDE.md that only imports
+(`@AGENTS.md`) is named by the file it imports. A call on that file itself gets no note
+and counts as told.
+
+Once per repo per session and subagent (the event's agent_id), kept in
+${XDG_STATE_HOME:-~/.local/state}/repo-docs-hint/; a SessionStart with source
+`compact` clears which repos the session was told of, since the note left its
+context, but keeps its first cwd, and a file
+untouched for a week is removed at the next write. It never blocks, says nothing on
+input it can't read, and exits 0. install.py registers it in ~/.claude/settings.json.
+
+Environment:
+  CLAUDE_PROJECT_DIR        the session's folder, which Claude Code sets for hooks
+  XDG_STATE_HOME            where the state folder goes (default ~/.local/state)
+  REPO_DOCS_HINT_WORKSPACE  the workspace folder, for the tests (default: the
+                            folder above llm-toolbox)
+
+    repo-docs-hint < hook-input.json    # as Claude Code calls it
+"""
+
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import maintree
+
+FILE_TOOLS = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit"}
+PATH_TOOLS = {"Grep", "Glob"}
+# Workspace folders that hold others' clones and kept data, not the workspace's repos.
+UNTRUSTED = {"cache", "keep"}
+INSTRUCTIONS = ("CLAUDE.md", "AGENTS.md")
+IMPORT = re.compile(r"@(\S+)")
+KEEP_DAYS = 7
+UNSAFE = re.compile(r"[^\w.-]")
+
+
+def workspace() -> Path:
+    given = os.environ.get("REPO_DOCS_HINT_WORKSPACE")
+    if given:
+        return Path(given).resolve()
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def state_file(event: dict) -> Path:
+    """The file holding what this session (or subagent) was told."""
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    key, agent = event["session_id"], event.get("agent_id")
+    if not isinstance(key, str) or not key or not isinstance(agent, str | None):
+        raise ValueError("no session id")
+    if agent:
+        key += "@" + agent
+    name = UNSAFE.sub("_", key).lstrip(".") or "_"
+    return Path(base) / "repo-docs-hint" / f"{name}.json"
+
+
+def read_state(path: Path) -> dict:
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_state(path: Path, state: dict) -> None:
+    """Replace the file in one step, then remove week-old files beside it."""
+    import tempfile  # here, not at the top: most calls write nothing
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(state, out)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    cutoff = time.time() - KEEP_DAYS * 86400
+    for old in path.parent.iterdir():
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def repo_of(path: Path, stop: Path | None = None) -> tuple[Path, Path] | None:
+    """(the work tree's top, the repo's common git dir) for `path`, read from the
+    `.git` entries on disk, looking no higher than below `stop`; None outside a repo."""
+    for folder in (path, *path.parents):
+        if stop is not None and not folder.is_relative_to(stop) or folder == stop:
+            return None
+        dot = folder / ".git"
+        if dot.is_dir():
+            return folder, dot.resolve()
+        if dot.is_file():
+            text = dot.read_text(errors="replace").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            git_dir = (folder / text.removeprefix("gitdir:").strip()).resolve()
+            common = git_dir / "commondir"
+            if common.is_file():
+                return folder, (git_dir / common.read_text().strip()).resolve()
+            return folder, git_dir
+    return None
+
+
+def instruction_file(top: Path) -> Path | None:
+    """The file Claude Code would load at `top`: CLAUDE.md, or the file it imports
+    when importing is all it does, else AGENTS.md."""
+    claude = top / "CLAUDE.md"
+    if claude.is_file():
+        lines = [
+            line.strip() for line in claude.read_text(errors="replace").split("\n")
+        ]
+        lines = [line for line in lines if line]
+        if lines and all(IMPORT.fullmatch(line) for line in lines):
+            for line in lines:
+                imported = Path(os.path.normpath(top / line[1:]))
+                if imported.is_file() and imported.is_relative_to(top):
+                    return imported
+        return claude
+    agents = top / "AGENTS.md"
+    return agents if agents.is_file() else None
+
+
+def touched(event: dict) -> tuple[list[Path], list[Path]]:
+    """(the folders and files the call touched, as absolute paths; the files a file
+    tool named, which may be an instruction file itself)."""
+    tool, given = event.get("tool_name"), event.get("tool_input") or {}
+    cwd = Path(event["cwd"]) if event.get("cwd") else None
+    found: list[Path | None] = []
+    files: list[Path] = []
+    if tool in FILE_TOOLS:
+        path = given.get("file_path") or given.get("notebook_path")
+        if path:
+            found.append(maintree.moved(cwd, path))
+            files += [p for p in found if p is not None]
+    elif tool in PATH_TOOLS:
+        found.append(maintree.moved(cwd, given["path"]) if given.get("path") else cwd)
+    elif tool == "Bash":
+        command = given.get("command") or ""
+        found += [cwd]
+        found += [step.directory for step in maintree.walk(command, cwd)]
+        found += [call.directory for call in maintree.git_calls(command, cwd)]
+    return [p for p in dict.fromkeys(found) if p is not None], files
+
+
+def session_repo(state: dict, cwd: str | None) -> Path | None:
+    """The common git dir of the session's own repo."""
+    home = os.environ.get("CLAUDE_PROJECT_DIR") or state.get("cwd") or cwd
+    found = repo_of(Path(home).resolve()) if home else None
+    return found[1] if found else None
+
+
+def note(top: Path, common: Path, file: Path) -> str:
+    name = common.parent.name if common.name == ".git" else common.name
+    via = f" (via {top.name})" if top != common.parent else ""
+    return (
+        f"This session works in {name}{via} without its instructions loaded:"
+        f" Read {file} before going on; it holds that repo's rules, such as how to"
+        " run its tests."
+    )
+
+
+def clear(event: dict) -> None:
+    """Forget the repos noted, keeping the first cwd, the session's repo's fallback."""
+    if event.get("source") != "compact":
+        return
+    file = state_file(event)
+    state = read_state(file)
+    if state.pop("noted", None) is not None:
+        write_state(file, state)
+
+
+def hint(event: dict) -> str:
+    """The note for this call, recording what it tells."""
+    space = workspace()
+    paths, files = touched(event)
+    file = state_file(event)
+    state = read_state(file)
+    changed = not state
+    state.setdefault("cwd", event.get("cwd"))
+    noted = set(state.get("noted") or [])
+    own = session_repo(state, event.get("cwd"))
+    notes = []
+    for path in paths:
+        path = Path(os.path.abspath(path))
+        if not path.is_relative_to(space) or path == space:
+            continue
+        if path.relative_to(space).parts[0] in UNTRUSTED:
+            continue
+        try:  # one path that can't be read, such as a .git file, skips only itself
+            found = repo_of(path, space)
+            if found is None or found[1] == own or str(found[1]) in noted:
+                continue
+            top, common = found
+            docs = instruction_file(top)
+        except OSError:
+            continue
+        if docs is None:
+            continue
+        noted.add(str(common))
+        changed = True
+        shown = {docs, top / "CLAUDE.md"}
+        if not any(Path(os.path.abspath(f)) in shown for f in files):
+            notes.append(note(top, common, docs))
+    if changed:
+        state["noted"] = sorted(noted)
+        write_state(file, state)
+    return " ".join(notes)
+
+
+def main() -> int:
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        print(__doc__)
+        return 0
+    try:
+        event = json.load(sys.stdin)
+        if event.get("hook_event_name") == "SessionStart":
+            clear(event)
+            return 0
+        text = hint(event)
+    except Exception:  # noqa: BLE001 - a note that can't be worked out says nothing
+        return 0
+    if text:
+        output = {"hookEventName": "PostToolUse", "additionalContext": text}
+        print(json.dumps({"hookSpecificOutput": output}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

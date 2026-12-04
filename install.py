@@ -119,6 +119,15 @@ HOOKS = [
         "main-tree-hint",
         {"timeout": 10},
     ),
+    # A note naming another workspace repo's CLAUDE.md or AGENTS.md when a session
+    # works there; a compaction clears which repos it was told of.
+    (
+        "PostToolUse",
+        "Read|Edit|Write|NotebookEdit|MultiEdit|Grep|Glob|Bash",
+        "repo-docs-hint",
+        {"timeout": 10},
+    ),
+    ("SessionStart", "compact", "repo-docs-hint", {"timeout": 10}),
     ("SessionStart", "*", "scratch-usage --warn-if-full", {"timeout": 10}),
     # A line per workflow failing on the default branch on GitHub; its own deadline
     # (CI_STATUS_TIMEOUT, 5 s) comes well before this one.

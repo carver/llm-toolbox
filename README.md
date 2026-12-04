@@ -880,6 +880,19 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   stays there uncommitted, so leave it, tell the user, and carry on in a
   worktree. Ignored files, `.git/` and the states agent-commit-gate lets a
   commit through in get none. It never blocks.
+- **repo-docs-hint**: a Claude Code hook, which `install.py` registers. Claude
+  Code loads CLAUDE.md and AGENTS.md for the session's own folder only; when a
+  call works in another of the workspace's repos or its worktree (Read, Edit,
+  MultiEdit, Write and NotebookEdit by their file, Grep and Glob by their path,
+  Bash by its cwd, `cd`s and `git -C`), it adds a note naming that worktree's
+  CLAUDE.md, else AGENTS.md (a CLAUDE.md that only imports is named by what it
+  imports), to read before going on. The session's repo is
+  `$CLAUDE_PROJECT_DIR`'s, else its first cwd's; repos under the workspace's
+  `cache/` and `keep/` don't count, nor do those outside it
+  (`$REPO_DOCS_HINT_WORKSPACE`, for the tests, else the folder above
+  llm-toolbox). Once per repo per session and subagent, kept under
+  `${XDG_STATE_HOME:-~/.local/state}/repo-docs-hint/` for a week; a compaction
+  clears which repos the session was told of. It never blocks.
 - **skill-change-hint**: a Claude Code hook, which `install.py` registers. It
   records each skill an agent loads, by the Skill tool or a slash command, and
   before the agent's next Bash or Agent call adds a note for each one whose

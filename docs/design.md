@@ -1454,6 +1454,53 @@ so loads are kept per agent, or a subagent's load would send its parent a note
 about a skill the parent never read. PreToolUse `additionalContext` reached the
 model on both Bash and Agent calls.
 
+## repo-docs-hint
+
+### A call in another workspace repo gets a note naming its instruction file (2026-12-04)
+
+Claude Code loads CLAUDE.md and AGENTS.md for the session's own folder. On
+2026-12-04 a session rooted in sandbox-setup ran bare `pytest` in an llm-toolbox
+worktree and hit `-n` errors: llm-toolbox's CLAUDE.md, which says to run tests
+through `./t`, never loaded. The hook names the file and asks the agent to read it,
+rather than printing it, since these files run to 38 KB (filedrawer's AGENTS.md).
+
+Reading a file elsewhere loads nothing. Captured with `claude -p` (Claude Code
+2.1.336) in a scratch repo beside another whose CLAUDE.md held a marker: a Read of a
+file in the other repo attached no CLAUDE.md, and the transcript held neither the
+marker nor a `nested_memory` attachment. A control, a Read of a file in a folder
+under the session's own with its own CLAUDE.md, attached nothing either, so this
+shows no more than that `-p` sessions don't load them; an interactive session may.
+The file tools stay covered: a note for a file already loaded costs one Read.
+
+Which repos count: those under the workspace (the folder above llm-toolbox), not
+cache/ or keep/, whose clones' AGENTS.md is third-party text an agent would be told
+to follow. The repo is told by its common git dir, read from the `.git` entries on
+disk with no git call, so a worktree of the session's own repo gets no note. Bash is
+read by lib/maintree.py's walk (each certain `cd`, and `git -C`) and the event's
+cwd; a path in an argument, as in `cat ../r/README.md`, isn't. State is kept per
+`session_id@agent_id`, like skill-change-hint's, since a subagent carries its
+parent's session id but not its context; a compaction drops the note from context,
+so SessionStart with source `compact` clears which repos the session was told of. It
+keeps the first cwd recorded, the session's repo when CLAUDE_PROJECT_DIR is unset:
+the cwd after a compaction may be another repo's. A CLAUDE.md that only
+imports (`@AGENTS.md`) is named by the file it imports.
+
+A path is judged as given, its links unresolved. Shared skills and docs are read
+through links into the workspace's repos: `~/.agents/skills/coding/SKILL.md` and
+`~/.claude/CLAUDE.md` into llm-toolbox, the workspace's own CLAUDE.md into
+sandbox-setup. Resolved, each read told a session it worked in the repo the link
+points into; reading a shared skill isn't working in that repo.
+
+It runs on every covered call. Measured inside `heavy --alone` with hyperfine, 40
+runs each, under about 1 core of outside load: a steady-state Bash call (state
+already written) took 62.8 ± 21 ms, a Read 45.2 ± 8.6 ms, main-tree-hint on the same
+Bash event 90.6 ± 28 ms, and a bare `python3 -c pass` 16.5 ms. It stays its own
+process rather than folding into main-tree-hint: Claude Code runs the hooks matching
+an event in parallel, so on the Bash and Edit calls both cover, a second process
+costs CPU, not wait; folding would save one interpreter start there while making
+main-tree-hint run on every Read, Grep and Glob as well; and an error in one would
+silence the other's note.
+
 ## The gates' refusals
 
 ### A refused command is saved, with its heredocs, in the session's scratchpad (2026-11-23)

@@ -22,32 +22,37 @@ export AGENT_PRE_COMMIT=1
 
 # The tests that read each path a change can touch without running every test. Found
 # by tracing each test file's opens with strace (2026-11-08): test_install.py lists
-# skill-patches/, and no test reads CLAUDE.md or CODING_STANDARDS.md. A test that
+# skill-patches/, and no test reads CLAUDE.md or CODING_STANDARDS.md but us-spelling's
+# test of the whole repo, which reads every file. A test that
 # starts reading one of these paths joins its line. The named tests run outside
 # heavy's queue, so each must take at most a second or two on one core; a path
 # whose tests take longer stays out of the map. A name git quotes, as it does one
 # with a tab or a newline in it, matches no line, so it runs every test.
+# That test is on each prose line, alone, under a second, where its file takes two.
+spelling=test_us_spelling.py::test_this_repo_has_no_british_spelling
 tests_for() {
   case $1 in
     # What the whole suite collects wherever it lies: Python, and doctests.
     *.py | */test*.txt) return 1 ;;
-    README.md) echo test_readme_env.py test_skill_refs.py ;;
+    README.md) echo test_readme_env.py test_skill_refs.py $spelling ;;
     # The shim's tests run the tool against git worktrees, about ten seconds; an
     # upgrade's commit keeps the shim, so only an edit to the shim runs them.
-    skills/filedrawer-*/references/upgrade.sh) echo test_skill_refs.py test_filedrawer_skill_upgrade.py ;;
-    GLOBAL_CLAUDE.md | skills/*) echo test_skill_refs.py ;;
-    skill-patches/*) echo test_install.py test_skill_refs.py ;;
-    CLAUDE.md | CODING_STANDARDS.md | docs/*) ;;
+    skills/filedrawer-*/references/upgrade.sh) echo test_skill_refs.py test_filedrawer_skill_upgrade.py $spelling ;;
+    GLOBAL_CLAUDE.md | skills/*) echo test_skill_refs.py $spelling ;;
+    skill-patches/*) echo test_install.py test_skill_refs.py $spelling ;;
+    CLAUDE.md | CODING_STANDARDS.md | docs/*) echo $spelling ;;
     *) return 1 ;;
   esac
 }
 
 # The tests an agent's commit runs for a path the map sends to the whole suite: a
 # tool's -h and its README entry are held together by two tests that take seconds,
-# and a commit that changed one without the other failed only when it landed.
+# and a commit that changed one without the other failed only when it landed. Any
+# file can bring a British spelling, which us-spelling's test finds in a second.
 commit_tests_for() {
   case $1 in
-    bin/*) echo test_readme_env.py test_env_documented.py ;;
+    bin/*) echo test_readme_env.py test_env_documented.py $spelling ;;
+    *) echo $spelling ;;
   esac
 }
 

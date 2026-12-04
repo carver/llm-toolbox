@@ -1450,7 +1450,7 @@ def side_note_config(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("args", [(), ("--errors",)])
-def test_a_side_agents_note_is_labelled_as_one(side_note_config: Path, args) -> None:
+def test_a_side_agents_note_is_labeled_as_one(side_note_config: Path, args) -> None:
     out = digest(side_note_config, *args)
     assert "USER (side-agent note) > Heads up · A force-push keeps" in out
     assert "USER Fix the flaky test" in out

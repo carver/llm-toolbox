@@ -1234,7 +1234,7 @@ timestamp. They are not `user` records, so they aren't read.
 
 A background Bash call gets its result at once. That result's record has
 `toolUseResult.backgroundTaskId`: on all 496 launches that worked, where it
-equalled the id in the result's text, and on none of the 5 that failed. The same
+equaled the id in the result's text, and on none of the 5 that failed. The same
 field was on 108 results of calls without `run_in_background`, which went on in
 the background after they started, as a call that outlasts its time limit does.
 Those are the long commands a postmortem wants, so the field marks a background

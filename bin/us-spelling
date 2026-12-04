@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Flag British spellings in a repo's text, with the American form of each.
+
+  us-spelling                    check every file git tracks here
+  us-spelling -C REPO PATH...    check REPO's files under each PATH
+  us-spelling --fix              write the American forms, then report what's left
+
+It reads the files `git ls-files` lists in REPO (default: here), or, outside a git
+checkout, every file under REPO but .git folders, as in the copy of the index a
+commit hook runs tests in. Binary files are skipped. PATHs are relative to REPO.
+
+A word counts when it's on a closed list of British forms: the -our, -ise/-isation,
+-yse, -re and doubled-l families, generated with their inflections from American
+stems (colo(u)r, organi(s/z)ation, analy(s/z)ed, cent(re/er)d, travel(l)ed), and
+single words (gr(e/a)y, whil(st/e), among(st), judg(e)ment, catalog(ue),
+program(me), learn(t/ed), art(e/i)fact). Words spelled -ise in American too
+(advise, otherwise, enterprise), and both spellings American uses (cancelled,
+cancelling), aren't on it. Matching ignores case and splits identifiers on _ and
+camelCase, so the word in NEXTEST_IN_COLO(U)R is caught. URLs are skipped. In a
+*.patch file only `+` lines and `# Why:` lines count, since the rest is another
+author's text, and a patch is never fixed: edit the installed skill, then run
+`skill-patch save`.
+
+Exceptions are local. Each line of .us-spelling-allow at REPO's root is
+PATH<TAB>STRING<TAB>REASON, and allows the flagged words inside STRING (exact,
+case-sensitive) on lines of that file alone; `#` starts a comment line. A PATH
+ending in / with STRING * names a folder, such as a vendored skill, and allows every
+word in the files under it. A line that allows nothing, or a folder line that covers
+no file, is stale and fails the run, judged only for files this run checked (every
+file when no PATH is given).
+
+Output: one `path:line: word -> american` line per hit, in file order. A hit in a file
+the current change (work tree and index against HEAD) left alone ends with the commit
+that last changed it, since commits the owner makes on the host skip this check. That
+note needs git, so it shows when run by hand in a checkout, never in the commit check's
+copy of the index. --fix rewrites each hit outside a patch, keeping its case (Colo(u)r
+-> Color, COLO(U)R -> COLOR), says on stderr how many it fixed, then lists what's left.
+
+Exit status: 0 nothing flagged, 1 a hit or a stale allow line, 2 usage: a bad
+option, a PATH that names no file, or a malformed allow line.
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+ALLOW_FILE = ".us-spelling-allow"
+PATCH_NOTE = "a patch: edit the installed skill, then run skill-patch save"
+
+# The tables hold American forms only, so this file has no British word to allow.
+
+# British adds a u before the final r.
+OUR = """
+arbor ardor armor behavior candor clamor color demeanor endeavor favor fervor
+flavor harbor honor humor labor neighbor odor parlor rancor rigor rumor savior
+savor splendor succor tumor valor vapor vigor
+"""
+OUR_PREFIXES = ("", "dis", "mis", "multi", "re", "un")
+OUR_SUFFIXES = (
+    "", "s", "ed", "ing", "ings", "er", "ers", "ful", "fully", "less", "able",
+    "ably", "al", "ally", "ite", "ites", "itism", "ism", "ist", "ists", "hood",
+    "hoods", "ly", "y",
+)  # fmt: skip
+
+# Stems that take -ize, which British spells -ise.
+IZE = """
+agon anonym apolog author binar bowdler canonical capital categor central
+character civil colon commercial computer container critic custom democrat
+demonet desensit digit dramat econom emphas energ equal evangel external factor
+familiar fantas fertil final formal fossil general global harmon hospital human
+hypothes ideal immun industrial initial internal international item jeopard
+legal legitim liberal linear local magnet marginal material maxim mechan memo
+memor mesmer metabol minim mobil modern monet national neutral normal optim
+organ ostrac parallel parameter parametr pasteur patron penal personal plagiar
+polar popular pressur priorit privat public quant random rational real recogn
+regular revolution sanit satir scandal scrutin sensit serial social special
+stabil standard steril styl subsid summar symbol sympath synchron synthes
+systemat tantal terror theor token tranquil trivial union urban util vandal
+vector verbal victim virtual visual vital vocal western
+"""
+IZE_PREFIXES = ("", "de", "dis", "mis", "non", "over", "re", "un", "under")
+IZE_SUFFIXES = (
+    "e", "es", "ed", "ing", "er", "ers", "able", "ation", "ations", "ational",
+    "ationally",
+)  # fmt: skip
+
+# Stems that take -yze, which British spells -yse. No -es: analyses and the like are
+# the plural of analysis in American too.
+YZE = "analy breathaly cataly dialy electroly hydroly paraly psychoanaly"
+YZE_PREFIXES = ("", "de", "mis", "over", "re", "un", "under")
+YZE_SUFFIXES = ("e", "ed", "ing", "er", "ers", "able")
+
+# Words ending -er that British spells -re.
+ER = """
+caliber center epicenter fiber goiter lackluster liter milliliter meter
+centimeter kilometer micrometer millimeter nanometer luster meager miter ocher
+reconnoiter saber scepter somber specter theater
+"""
+# Each American ending after -er, and the British one after the stem: cent(er/re),
+# cent(ered/red), cent(ering/ring).
+ER_FORMS = (("", "re"), ("s", "res"), ("ed", "red"), ("ing", "ring"))
+
+# Words whose l British doubles before a suffix.
+DOUBLE_L = """
+barrel bevel channel chisel counsel cudgel devil dial duel enamel equal fuel
+funnel gravel grovel initial jewel label level libel marvel medal model panel
+parcel pedal pencil quarrel revel rival shovel signal snorkel spiral stencil
+swivel total travel tunnel unravel yodel
+"""
+DOUBLE_L_PREFIXES = ("", "mis", "re", "un")
+DOUBLE_L_SUFFIXES = (
+    "ed", "ing", "ings", "er", "ers", "ist", "ists", "or", "ors", "ous", "ously",
+)  # fmt: skip
+
+# Single words: {american|british} picks each side.
+SINGLES = """
+acknowledg{|e}ment acknowledg{|e}ments a{ir|ero}plane a{ir|ero}planes
+ag{|e}ing alumin{|i}um among{|st} an{|a}emia an{|a}emic an{|a}esthesia
+an{|a}esthetic an{|a}esthetics an{|a}esthetist an{|a}esthetists
+art{i|e}fact art{i|e}facts benefit{|t}ed benefit{|t}ing catalog{|ue}
+catalog{|ue}s catalog{|u}ed catalog{|u}ing che{ck|que} che{ck|que}s
+co{z|s}y {cu|ke}rb {cu|ke}rbs defen{s|c}e defen{s|c}es defen{s|c}eless
+d{i|e}spatch d{i|e}spatched d{i|e}spatches d{i|e}spatching diarrh{|o}ea
+disti{ll|l} disti{ll|l}s dream{ed|t} encyclop{|a}edia encyclop{|a}edias
+encyclop{|a}edic {in|en}quire {in|en}quired {in|en}quires {in|en}quiring
+{in|en}quiry {in|en}quiries enro{ll|l} enro{ll|l}s enro{ll|l}ment
+enro{ll|l}ments {|o}estrogen {|o}estrogens f{|o}etal f{|o}etus f{|o}etuses
+focus{|s}ed focus{|s}ing fulfi{ll|l} fulfi{ll|l}s fulfi{ll|l}ment
+fulfi{ll|l}ments gr{a|e}y gr{a|e}ys gr{a|e}yed gr{a|e}ying gr{a|e}yish
+gr{a|e}yscale h{|a}emoglobin insti{ll|l} insti{ll|l}s insta{ll|l}ment
+insta{ll|l}ments jewel{|le}ry judg{|e}ment judg{|e}ments
+judg{|e}mental learn{ed|t} unlearn{ed|t} man{eu|oeu}v{er|re}
+man{eu|oeu}v{ers|res} man{eu|oeu}v{ered|red} man{eu|oeu}v{ering|ring}
+man{eu|oeu}v{erable|rable} math{|s} medi{|a}eval misspel{led|t} mo{|u}ld
+mo{|u}lds mo{|u}lded mo{|u}lding mo{|u}ldy m{|o}ustache offen{s|c}e
+offen{s|c}es p{a|y}jamas pl{ow|ough} pl{ow|ough}s pl{ow|ough}ed
+orthop{|a}edic orthop{|a}edics p{|a}ediatric p{|a}ediatrics
+p{|a}ediatrician p{|a}ediatricians pl{ow|ough}ing practi{c|s}e practi{c|s}es
+practi{c|s}ed practi{c|s}ing preten{s|c}e program{|me} program{|me}s
+{sk|sc}eptic {sk|sc}eptics
+{sk|sc}eptical {sk|sc}eptically {sk|sc}epticism ski{ll|l}ful ski{ll|l}fully
+smo{|u}lder smo{|u}ldered smo{|u}ldering special{|i}ty special{ties|ities}
+spel{led|t} spoil{ed|t} stor{y|ey} stor{ies|eys} sul{f|ph}ur t{i|y}re
+ti{d|t}bit ti{d|t}bits t{i|y}res tranquil{|l}i{z|s}e tranquil{|l}i{z|s}ed
+tranquil{|l}i{z|s}er tranquil{|l}i{z|s}ers tranquil{|l}i{z|s}ing
+whil{e|st} wi{ll|l}ful wi{ll|l}fully wool{|l}en yog{|h}urt yog{|h}urts
+"""
+
+
+def build_table() -> dict[str, str]:
+    """Each British form, lowercase, to its American form."""
+    table: dict[str, str] = {}
+    for word in OUR.split():
+        for pre in OUR_PREFIXES:
+            for suf in OUR_SUFFIXES:
+                table[pre + word[:-1] + "ur" + suf] = pre + word + suf
+    for stem in IZE.split():
+        for pre in IZE_PREFIXES:
+            for suf in IZE_SUFFIXES:
+                table[pre + stem + "is" + suf] = pre + stem + "iz" + suf
+    for stem in YZE.split():
+        for pre in YZE_PREFIXES:
+            for suf in YZE_SUFFIXES:
+                table[pre + stem + "s" + suf] = pre + stem + "z" + suf
+    for word in ER.split():
+        for american_end, british_end in ER_FORMS:
+            table[word[:-2] + british_end] = word + american_end
+    for word in DOUBLE_L.split():
+        for pre in DOUBLE_L_PREFIXES:
+            for suf in DOUBLE_L_SUFFIXES:
+                table[pre + word + "l" + suf] = pre + word + suf
+    group = re.compile(r"\{([^|}]*)\|([^}]*)\}")
+    for entry in SINGLES.split():
+        table[group.sub(r"\2", entry)] = group.sub(r"\1", entry)
+    # A generated form that is an American word too stays unflagged.
+    for american in set(table.values()):
+        table.pop(american, None)
+    return table
+
+
+# A word, or each part of an identifier split on _ and camelCase.
+WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+URL = re.compile(r"https?://[!-~]+|www\.[!-~]+")
+
+
+class Usage(Exception):
+    pass
+
+
+class Hit(NamedTuple):
+    path: str
+    line: int  # 1-based
+    start: int
+    end: int
+    word: str
+    american: str
+
+
+class Allow(NamedTuple):
+    lineno: int
+    path: str
+    string: str
+
+
+def with_case(word: str, american: str) -> str:
+    if len(word) > 1 and word.isupper():
+        return american.upper()
+    if word[0].isupper():
+        return american[0].upper() + american[1:]
+    return american
+
+
+def git_lines(root: Path, command: str, *args: str) -> list[str] | None:
+    """Git COMMAND's NUL-separated output, or None when git fails."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), command, "-z", *args],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return [p for p in os.fsdecode(result.stdout).split("\0") if p]
+
+
+def list_files(root: Path) -> tuple[list[str], bool]:
+    """Repo-relative paths to check, and whether they came from git."""
+    tracked = git_lines(root, "ls-files")
+    if tracked is not None:
+        return tracked, True
+    paths = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for name in sorted(files):
+            paths.append(os.path.relpath(os.path.join(folder, name), root))
+    return paths, False
+
+
+def select(files: list[str], wanted: list[str]) -> list[str]:
+    if not wanted:
+        return files
+    picked = set()
+    for raw in wanted:
+        want = os.path.normpath(raw)
+        under = [
+            f for f in files if want == "." or f == want or f.startswith(want + "/")
+        ]
+        if not under:
+            raise Usage(f"{raw}: names no file to check")
+        picked.update(under)
+    return [f for f in files if f in picked]
+
+
+def read_allow(root: Path) -> list[Allow]:
+    path = root / ALLOW_FILE
+    if not path.is_file():
+        return []
+    allows = []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 3 or not all(f.strip() for f in fields):
+            raise Usage(f"{ALLOW_FILE}:{n}: want PATH<TAB>STRING<TAB>REASON")
+        if fields[0].endswith("/") != (fields[1] == "*"):
+            raise Usage(
+                f"{ALLOW_FILE}:{n}: STRING * goes with a folder PATH ending in /, "
+                "and a folder PATH takes only *"
+            )
+        allows.append(Allow(n, fields[0], fields[1]))
+    return allows
+
+
+def is_folder(allow: Allow) -> bool:
+    return allow.path.endswith("/")
+
+
+def read_text(path: Path) -> str | None:
+    """The file's text, or None for a binary, unreadable or non-UTF-8 one."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def counted(path: str, line: str) -> bool:
+    if not path.endswith(".patch"):
+        return True
+    return (line.startswith("+") and not line.startswith("+++")) or line.startswith(
+        "# Why:"
+    )
+
+
+def scan(
+    path: str, lines: list[str], table: dict[str, str], allows: list[Allow]
+) -> tuple[list[Hit], set[Allow]]:
+    """The hits in PATH's LINES, and the ALLOWS that spared a word."""
+    hits: list[Hit] = []
+    used: set[Allow] = set()
+    # Most files hold no flagged word: rule them out on their distinct words first.
+    if not any(w.lower() in table for w in set(WORD.findall("\n".join(lines)))):
+        return hits, used
+    for n, line in enumerate(lines, 1):
+        if not counted(path, line):
+            continue
+        bare = URL.sub(lambda m: " " * len(m.group()), line)
+        for m in WORD.finditer(bare):
+            american = table.get(m.group().lower())
+            if american is None:
+                continue
+            allow = next(
+                (a for a in allows if covers(line, a.string, m.start(), m.end())), None
+            )
+            if allow is not None:
+                used.add(allow)
+                continue
+            hits.append(
+                Hit(
+                    path,
+                    n,
+                    m.start(),
+                    m.end(),
+                    m.group(),
+                    with_case(m.group(), american),
+                )
+            )
+    return hits, used
+
+
+def covers(line: str, string: str, start: int, end: int) -> bool:
+    at = line.find(string)
+    while at != -1:
+        if at <= start and end <= at + len(string):
+            return True
+        at = line.find(string, at + 1)
+    return False
+
+
+def fix(root: Path, path: str, lines: list[str], hits: list[Hit]) -> None:
+    for hit in sorted(hits, key=lambda h: (h.line, h.start), reverse=True):
+        line = lines[hit.line - 1]
+        lines[hit.line - 1] = line[: hit.start] + hit.american + line[hit.end :]
+    (root / path).write_bytes("\n".join(lines).encode())
+
+
+def untouched_notes(root: Path, paths: set[str]) -> dict[str, str]:
+    """For each path the current change left alone, the commit that last changed it."""
+    changed = git_lines(
+        root, "diff", "HEAD", "--name-only", "--no-renames", "--relative"
+    )
+    if changed is None:
+        return {}
+    notes = {}
+    for path in sorted(paths - set(changed)):
+        last = git_lines(root, "log", "-1", "--format=%h %s", "--", path)
+        if last:
+            notes[path] = f"not in this change; last changed in {last[0].strip()}"
+    return notes
+
+
+def run(args: argparse.Namespace) -> int:
+    root = Path(args.C)
+    if not root.is_dir():
+        raise Usage(f"-C {args.C}: no such folder")
+    files, from_git = list_files(root)
+    files = [f for f in files if f != ALLOW_FILE]
+    chosen = select(files, args.paths)
+    allows = read_allow(root)
+    folders = [a for a in allows if is_folder(a)]
+    table = build_table()
+    used: set[Allow] = set()
+    hits: list[Hit] = []
+    fixed = fixed_files = 0
+    for path in chosen:
+        folder = next((a for a in folders if path.startswith(a.path)), None)
+        if folder is not None:
+            used.add(folder)
+            continue
+        text = read_text(root / path)
+        if text is None:
+            continue
+        lines = text.split("\n")
+        found, spared_by = scan(
+            path, lines, table, [a for a in allows if a.path == path]
+        )
+        used |= spared_by
+        if args.fix and found and not path.endswith(".patch"):
+            fix(root, path, lines, found)
+            fixed += len(found)
+            fixed_files += 1
+            continue
+        hits.extend(found)
+    if args.fix:
+        print(
+            f"us-spelling: fixed {fixed} words in {fixed_files} files", file=sys.stderr
+        )
+    notes = untouched_notes(root, {h.path for h in hits}) if from_git and hits else {}
+    for hit in hits:
+        why = [PATCH_NOTE] if hit.path.endswith(".patch") else []
+        if hit.path in notes:
+            why.append(notes[hit.path])
+        tail = f" ({'; '.join(why)})" if why else ""
+        print(f"{hit.path}:{hit.line}: {hit.word} -> {hit.american}{tail}")
+    checked = set(chosen)
+    stale = [
+        a
+        for a in allows
+        if a not in used
+        and (
+            not args.paths
+            if is_folder(a)
+            else a.path in checked or (not args.paths and a.path not in files)
+        )
+    ]
+    for a in stale:
+        what = (
+            "covers no file checked" if is_folder(a) else f"{a.string} matches nothing"
+        )
+        print(f"{ALLOW_FILE}:{a.lineno}: {a.path}: {what} (stale: delete it)")
+    return 1 if hits or stale else 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="us-spelling",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("-C", default=".", metavar="REPO")
+    parser.add_argument("--fix", action="store_true")
+    parser.add_argument("paths", nargs="*", metavar="PATH")
+    args = parser.parse_args(argv)
+    try:
+        return run(args)
+    except Usage as e:
+        print(f"us-spelling: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

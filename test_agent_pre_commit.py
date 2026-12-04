@@ -22,6 +22,8 @@ HOOK = ROOT / ".githooks" / "agent-pre-commit"
 GATE = ROOT / "bin" / "agent-commit-gate"
 QUEUE_EXIT = 75
 SUITE = "the whole suite"
+# The one test of test_us_spelling.py the map names for any file.
+SPELLING = "test_us_spelling.py::test_this_repo_has_no_british_spelling"
 
 # One file of each kind the hook tells apart.
 LAYOUT = {
@@ -131,7 +133,7 @@ def ran_tests(repo):
     assert len(runs) <= 1, lines
     if not runs:
         return None
-    return {arg for arg in runs[0] if arg.endswith(".py")} or SUITE
+    return {arg for arg in runs[0] if arg.endswith(".py") or ".py::" in arg} or SUITE
 
 
 def check(repo, base="HEAD", queue_exit=None, env=None, args=()):
@@ -176,7 +178,7 @@ def test_a_skills_only_change_runs_only_the_skill_tests_outside_the_queue(repo):
     run = check(repo, queue_exit=QUEUE_EXIT)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_skill_refs.py"}
+    assert run.tests == {"test_skill_refs.py", SPELLING}
     assert run.linted
 
 
@@ -186,7 +188,7 @@ def test_a_skill_path_with_non_ascii_letters_runs_only_the_skill_tests(repo):
     run = check(repo, queue_exit=QUEUE_EXIT)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_skill_refs.py"}
+    assert run.tests == {"test_skill_refs.py", SPELLING}
 
 
 def test_a_readme_change_runs_the_tests_that_read_it_outside_the_queue(repo):
@@ -195,7 +197,7 @@ def test_a_readme_change_runs_the_tests_that_read_it_outside_the_queue(repo):
     run = check(repo, queue_exit=QUEUE_EXIT)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_readme_env.py", "test_skill_refs.py"}
+    assert run.tests == {"test_readme_env.py", "test_skill_refs.py", SPELLING}
 
 
 def test_docs_changes_run_the_tests_each_path_needs(repo):
@@ -204,17 +206,22 @@ def test_docs_changes_run_the_tests_each_path_needs(repo):
     run = check(repo, queue_exit=QUEUE_EXIT)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_install.py", "test_readme_env.py", "test_skill_refs.py"}
+    assert run.tests == {
+        "test_install.py",
+        "test_readme_env.py",
+        "test_skill_refs.py",
+        SPELLING,
+    }
 
 
 @pytest.mark.parametrize("path", ["CODING_STANDARDS.md", "docs/design.md"])
-def test_a_change_no_test_reads_runs_none_but_still_lints(repo, path):
+def test_a_doc_change_runs_only_the_spelling_test_and_still_lints(repo, path):
     change(repo, path)
 
     run = check(repo, queue_exit=QUEUE_EXIT)
 
     assert run.code == 0, run.err
-    assert run.tests is None
+    assert run.tests == {SPELLING}
     assert run.linted
 
 
@@ -297,6 +304,7 @@ def test_the_base_is_compared_with_whats_staged_not_only_with_head(repo):
     assert check(repo, base="HEAD~1", queue_exit=QUEUE_EXIT).tests == {
         "test_readme_env.py",
         "test_skill_refs.py",
+        SPELLING,
     }
     assert check(repo, base="HEAD~2", queue_exit=QUEUE_EXIT).code == QUEUE_EXIT
 
@@ -318,7 +326,7 @@ def test_failing_tests_fail_the_check(repo):
     run = check(repo, queue_exit=QUEUE_EXIT, env={"FAKE_UV_EXIT": "1"})
 
     assert run.code != 0 and run.code != QUEUE_EXIT
-    assert run.tests == {"test_skill_refs.py"}
+    assert run.tests == {"test_skill_refs.py", SPELLING}
 
 
 def writes_to_its_temp_root(repo, then=""):
@@ -338,7 +346,7 @@ def writes_to_its_temp_root(repo, then=""):
 
 @pytest.mark.parametrize(
     ("path", "tests"),
-    [("skills/coding/SKILL.md", {"test_skill_refs.py"}), ("bin/tool", SUITE)],
+    [("skills/coding/SKILL.md", {"test_skill_refs.py", SPELLING}), ("bin/tool", SUITE)],
     ids=["the few tests", "the whole suite"],
 )
 def test_each_run_keeps_its_temp_files_in_a_root_the_hook_removes(
@@ -440,7 +448,7 @@ def test_a_skills_only_commit_passes_outside_heavys_queue(repo):
     assert done.returncode == 0, done.stderr
     assert "agent-pre-commit: passed" in done.stderr
     assert "outside heavy's queue" in done.stderr
-    assert ran_tests(repo) == {"test_skill_refs.py"}
+    assert ran_tests(repo) == {"test_skill_refs.py", SPELLING}
 
 
 def test_a_code_commit_runs_the_suite_in_heavys_queue(repo):
@@ -477,7 +485,7 @@ def test_the_commit_check_runs_the_hook_in_its_commit_mode(repo):
     )
 
     assert done.returncode == 0, done.stderr
-    assert ran_tests(repo) == {"test_readme_env.py", "test_env_documented.py"}
+    assert ran_tests(repo) == {"test_readme_env.py", "test_env_documented.py", SPELLING}
     assert "pre-commit" not in calls(repo)
     assert "CHECK_QUEUE_EXIT" in wrapper.read_text()
 
@@ -490,7 +498,7 @@ def test_the_commit_check_of_a_tool_runs_the_tests_of_its_help_and_readme_entry(
     run = commit_check(repo)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_readme_env.py", "test_env_documented.py"}
+    assert run.tests == {"test_readme_env.py", "test_env_documented.py", SPELLING}
     assert not run.linted
 
 
@@ -500,18 +508,18 @@ def test_the_commit_check_runs_the_tests_the_map_names_for_a_path(repo):
     run = commit_check(repo)
 
     assert run.code == 0, run.err
-    assert run.tests == {"test_readme_env.py", "test_skill_refs.py"}
+    assert run.tests == {"test_readme_env.py", "test_skill_refs.py", SPELLING}
 
 
 @pytest.mark.parametrize(
     "names", [["test_tool.py"], ["lib/shared.py"], ["notes/plan.txt"], ["docs/x.md"]]
 )
-def test_the_commit_check_of_any_other_path_runs_no_test(repo, names):
+def test_the_commit_check_of_any_other_path_runs_only_the_spelling_test(repo, names):
     change(repo, *names)
 
     run = commit_check(repo)
 
-    assert (run.code, run.tests) == (0, None), run.err
+    assert (run.code, run.tests) == (0, {SPELLING}), run.err
 
 
 @pytest.mark.parametrize(

@@ -200,7 +200,7 @@ def test_the_closest_text_shows_the_files_line_numbers(repo: Path) -> None:
     assert "@@ -1" not in result.stderr
 
 
-def test_aiders_labelled_markers_work(repo: Path) -> None:
+def test_aiders_labeled_markers_work(repo: Path) -> None:
     result = apply(
         repo,
         "--- notes.md\n<<<<<<< SEARCH\nOld line.\n=======\nNew line.\n>>>>>>> REPLACE\n",
@@ -223,7 +223,7 @@ def test_aiders_bare_path_and_fences_work(repo: Path) -> None:
     assert "return 10" in (repo / "src" / "a.py").read_text()
 
 
-def test_other_labelled_marker_lines_are_content(repo: Path) -> None:
+def test_other_labeled_marker_lines_are_content(repo: Path) -> None:
     (repo / "merge.txt").write_text("a\n<<<<<<< HEAD\nb\n")
 
     result = apply(
@@ -850,7 +850,7 @@ fn check(state: &State, form: &Form) -> Result<()> {
             "a  spaced  label",
         );
         assert!(
-            found.contains("unrecognised positive_control.checks"),
+            found.contains("unrecognized positive_control.checks"),
             "{found}"
         );
         let date = Date::parse(
@@ -880,7 +880,7 @@ fn check(state: &State, form: &Form) -> Result<()> {
         ),
         # a macro call rustfmt split without a trailing comma
         (
-            '    assert!(found.contains("unrecognised positive_control.checks"), "{found}");',
+            '    assert!(found.contains("unrecognized positive_control.checks"), "{found}");',
             8,
             11,
         ),

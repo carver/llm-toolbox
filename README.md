@@ -177,6 +177,24 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `--commit-msg FILE` as git's commit-msg hook. Prints nothing on a pass and
   exits 1 on a finding. Repos copy it into their own `bin/` for people
   without llm-toolbox.
+- **us-spelling**: `us-spelling [--fix] [-C REPO] [PATH...]`
+  flags British spellings in the files git tracks (or, outside a checkout,
+  every file), one `path:line: word -> american` line each, and exits 1 on any.
+  It knows closed lists: the -our, -ise/-isation, -yse, -re and doubled-l
+  families with their inflections, and single words, flagging the British
+  spelling of such American words as gray, while and judgment. Identifiers are split on `_` and camelCase,
+  URLs skipped, and in a `*.patch` only added lines and the `# Why:` line count.
+  `--fix` writes the American form in the same case, except in a patch, which
+  needs the installed skill edited and `skill-patch save`. Exceptions are
+  local: `.us-spelling-allow` at the repo root holds `PATH<TAB>STRING<TAB>REASON`
+  lines, each allowing the words inside STRING in that file alone. A PATH ending
+  in `/` with STRING `*` allows every word under that folder, as for the vendored
+  `skills/filedrawer-*` copies. A line that allows nothing, or a folder line that
+  covers no file, fails the run as stale. A hit in a file the current change
+  left alone names the commit that last changed it, when run by hand in a
+  checkout; the commit check runs in a copy of the index with no `.git`, so
+  its lines lack that note. A repo opts in with a test
+  that runs it on itself, as `test_us_spelling.py` does here.
 - **rewrap**: `rewrap FILE...` reflows each Python docstring paragraph and
   comment block that holds a line past ruff's line-length (or `--width`), and
   leaves every other line as it is; ruff format doesn't wrap prose, so E501 in a
@@ -1327,14 +1345,15 @@ extensionless scripts in `bin/` into both ruff checks.
 An agent's commit runs `.githooks/agent-commit-check` in `agent-pre-commit`'s
 place, which is `agent-pre-commit --commit`: only the tests that take seconds
 and that a staged path names, so a `bin/` file runs the two that hold a tool's
-`-h` and its README entry together, and never the suite. `pre-commit` ran ruff,
+`-h` and its README entry together, every file runs `us-spelling`'s test of the
+repo, and the suite never runs. `pre-commit` ran ruff,
 and the agent runs the tests it wrote or touched before committing. `wt-ship`
 runs `agent-pre-commit` on the tip of each landing, where `agent-commit-gate` hands it a `CHECK_BASE`,
 and the hook runs only the tests the change since then can affect. A change to
-`README.md`, `GLOBAL_CLAUDE.md`, `skills/` or `skill-patches/` runs the one to three
-tests that read those files, under two seconds on one core, so the landing doesn't
+`README.md`, `GLOBAL_CLAUDE.md`, `skills/` or `skill-patches/` runs the two to four
+tests that read those files, under three seconds on one core, so the landing doesn't
 wait for heavy's queue. A change to `CLAUDE.md`, `CODING_STANDARDS.md` or `docs/`
-runs none. Any other path, the hook itself included, runs every test, and the hook
+runs only `us-spelling`'s test of the repo. Any other path, the hook itself included, runs every test, and the hook
 first asks the gate for heavy's queue (`CHECK_QUEUE_EXIT`, `agent-commit-gate -h`).
 The map is at the top of the hook.
 

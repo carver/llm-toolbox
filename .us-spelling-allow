@@ -1,0 +1,51 @@
+# us-spelling exceptions: PATH<TAB>STRING<TAB>REASON, one per line (us-spelling -h).
+# Each allows the British words inside STRING on lines of PATH alone; a PATH ending
+# in / with STRING * allows every word in the files under that folder.
+bin/paper	"acknowledgements"	a section heading other authors' papers use, matched as written
+lib/paperkit/checks.py	catalogue	the value of citations.md's read column that paperkit reads, which papers already use
+lib/paperkit/README.md	catalogue	the value of citations.md's read column that paperkit reads, which papers already use
+skills/filedrawer-search/	*	vendored copies of File Drawer's skills, replaced from upstream by filedrawer-skill-upgrade
+skills/filedrawer-submit/	*	vendored copies of File Drawer's skills, replaced from upstream by filedrawer-skill-upgrade
+test_build_paper.py	catalogue	the value of citations.md's read column that paperkit reads, which papers already use
+test_paperkit_checks.py	catalogue	the value of citations.md's read column that paperkit reads, which papers already use
+test_us_spelling.py	colour	us-spelling's test data
+test_us_spelling.py	Colour	us-spelling's test data
+test_us_spelling.py	COLOUR	us-spelling's test data
+test_us_spelling.py	behaviours	us-spelling's test data
+test_us_spelling.py	organise	us-spelling's test data
+test_us_spelling.py	organised	us-spelling's test data
+test_us_spelling.py	organisation	us-spelling's test data
+test_us_spelling.py	analysed	us-spelling's test data
+test_us_spelling.py	centre	us-spelling's test data
+test_us_spelling.py	kilometres	us-spelling's test data
+test_us_spelling.py	travelled	us-spelling's test data
+test_us_spelling.py	whilst	us-spelling's test data
+test_us_spelling.py	learnt	us-spelling's test data
+test_us_spelling.py	grey	us-spelling's test data
+test_us_spelling.py	catalogue	us-spelling's test data
+test_us_spelling.py	colouring	us-spelling's test data
+test_us_spelling.py	honoured	us-spelling's test data
+test_us_spelling.py	organising	us-spelling's test data
+test_us_spelling.py	analysing	us-spelling's test data
+test_us_spelling.py	centring	us-spelling's test data
+test_us_spelling.py	centred	us-spelling's test data
+test_us_spelling.py	metring	us-spelling's test data
+test_us_spelling.py	fibres	us-spelling's test data
+test_us_spelling.py	travelling	us-spelling's test data
+test_us_spelling.py	labellers	us-spelling's test data
+test_us_spelling.py	criticise	us-spelling's test data
+test_us_spelling.py	underutilised	us-spelling's test data
+test_us_spelling.py	reanalyse	us-spelling's test data
+test_us_spelling.py	psychoanalyse	us-spelling's test data
+test_us_spelling.py	breathalyse	us-spelling's test data
+test_us_spelling.py	mitre	us-spelling's test data
+test_us_spelling.py	lacklustre	us-spelling's test data
+test_us_spelling.py	pencilled	us-spelling's test data
+test_us_spelling.py	arbour	us-spelling's test data
+test_us_spelling.py	tranquilliser	us-spelling's test data
+test_us_spelling.py	anaemia	us-spelling's test data
+test_us_spelling.py	foetus	us-spelling's test data
+test_us_spelling.py	aeroplane	us-spelling's test data
+test_us_spelling.py	enquiry	us-spelling's test data
+test_us_spelling.py	yoghurt	us-spelling's test data
+test_us_spelling.py	titbit	us-spelling's test data

@@ -40,7 +40,7 @@
   body
 }
 
-// A section heading without a number (Acknowledgements, References).
+// A section heading without a number (Acknowledgments, References).
 #let unnumbered(title) = heading(level: 1, numbering: none, outlined: false, title)
 
 // Appendix sections, lettered A, B, ...

@@ -1757,7 +1757,7 @@ def write_log(cache, *lines):
             )  # fmt: skip
 
 
-def test_stats_summarises_the_log_per_service(cache, capsys):
+def test_stats_summarizes_the_log_per_service(cache, capsys):
     write_log(
         cache,
         (60, "Semantic Scholar", 200, 1, 0, 0.2),

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -143,3 +144,77 @@ def test_holds_check_reads_paths_from_the_top_in_a_subdirectory(tree, monkeypatc
     monkeypatch.chdir(repo / "sub")
 
     assert commitcheck.holds_check(commit, "hooks/direct")
+
+
+BASE = datetime(2026, 12, 4, tzinfo=UTC).timestamp()
+
+
+def probed_at(monkeypatch, *minutes, cron=True):
+    """Probes in the speed file at these minutes past BASE; with cron, machine-speed's
+    state holds the newest 10 as its readings, as it keeps them."""
+    import machinespeed
+
+    stamps = [datetime.fromtimestamp(BASE + 60 * m, UTC).isoformat() for m in minutes]
+    path = machinespeed.speed_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = "\t0.016\t0.016\t-\t0\t0\t1.00\tprobe\t1.00\n"
+    path.write_text("".join(stamp + row for stamp in stamps))
+    readings = [{"at": stamp, "factor": 1.0} for stamp in stamps[-10:]] if cron else []
+    monkeypatch.setattr(machinespeed, "alert_state", lambda: {"readings": readings})
+
+
+def printed_on_failure(monkeypatch, capsys, begun, now, beside=()):
+    """What a check that ran from minute begun to minute now prints as it fails, with
+    beside as heavy's lines on what ran beside it."""
+    monkeypatch.setattr(commitcheck.heavyjobs, "beside", lambda *a, **k: list(beside))
+    monkeypatch.setattr(commitcheck.time, "time", lambda: BASE + 60 * now)
+    commitcheck.print_load_beside(BASE + 60 * begun)
+    return capsys.readouterr().out
+
+
+AFTER = tuple(
+    range(730, 805, 5)
+)  # 15 probes after the gap: the readings hold none before
+
+
+@pytest.mark.parametrize(
+    ("minutes", "now", "lasted"),
+    [
+        ((0, 5, 10, 15, 730, 735), 736, "11h55m"),
+        ((0, 5, 10, 15), 736, "12h01m"),  # no probe since: the gap runs to now
+        ((0, 5, 10, 15, *AFTER), 806, "11h55m"),  # older than the readings reach
+    ],
+)
+def test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused(
+    monkeypatch, capsys, minutes, now, lasted
+):
+    probed_at(monkeypatch, *minutes)
+    out = printed_on_failure(monkeypatch, capsys, 2, now)
+    assert "paused" in out and "run it again" in out, out
+    assert f"for {lasted}" in out, out
+
+
+@pytest.mark.parametrize(
+    ("minutes", "cron", "begun", "now"),
+    [
+        ((0, 5, 10, 15, 20, 25, 30), True, 2, 31),  # steady
+        ((0, 600), False, 2, 601),  # no cron, as off the sandbox: heavy's probes alone
+        ((0, 5, 10, 15, 200, 205, 210), True, 202, 211),  # a gap before the check
+    ],
+)
+def test_no_pause_is_claimed_without_a_gap_while_the_check_ran(
+    monkeypatch, capsys, minutes, cron, begun, now
+):
+    probed_at(monkeypatch, *minutes, cron=cron)
+    assert "paused" not in printed_on_failure(monkeypatch, capsys, begun, now)
+
+
+def test_after_a_pause_the_failure_isnt_put_down_to_load(monkeypatch, capsys):
+    beside = ["heavy: 1 job overlapped it (1 at full priority)."]
+    probed_at(monkeypatch, 0, 5, 10, 15, 730)
+    paused = printed_on_failure(monkeypatch, capsys, 2, 731, beside)
+    probed_at(monkeypatch, 0, 5, 10, 15, 20)
+    loaded = printed_on_failure(monkeypatch, capsys, 2, 21, beside)
+
+    assert "load may be why" not in paused and beside[0] in paused, paused
+    assert "load may be why" in loaded, loaded

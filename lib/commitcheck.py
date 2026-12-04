@@ -280,10 +280,12 @@ def passes_in_a_job(argv, env, top, front):
 def print_load_beside(begun):
     """For a check that failed in this process's heavy job, begun no earlier than
     `begun` and now ended, so on heavy's record with the CPU other work used on its
-    cores: a summary of what ran beside it and its heaviest jobs, so a test that ran
-    out of time reads as load, not a flaky test. Nothing here may stop the landing's
-    cleanup: any failure is a one-line note."""
+    cores: any pause of the VM while it ran, then a summary of what ran beside it and
+    its heaviest jobs, so a test that ran out of time reads as a pause or load, not a
+    flaky test. Nothing here may stop the landing's cleanup: any failure is a one-line
+    note."""
     pid = os.getpid()
+    paused = print_pauses(begun)
     try:
         lines = heavyjobs.beside(heavyqueue.base(), pid, begun)
     except Exception as error:  # noqa: BLE001 - a bad record mustn't skip cleanup
@@ -291,14 +293,38 @@ def print_load_beside(begun):
         return
     if not lines:
         return
-    print(
+    load = (
         "The check failed in a heavy job; if a test ran past its time limit, load may"
-        " be why: say so and run it again before calling the test flaky.",
+        " be why: say so and run it again before calling the test flaky."
+    )
+    print(
+        *([] if paused else [load]),
         *lines,
         f"`heavy history --overlapping {pid}` lists them all.",
         sep="\n",
         flush=True,
     )
+
+
+def print_pauses(begun):
+    """Say so when the speed probes stopped while the check ran: the VM was most
+    likely paused (the host asleep), and tests that timed out on waking say nothing of
+    the code. Whether it said so; any failure here is silent."""
+    try:
+        import machinespeed  # only a failed check needs it
+
+        found = machinespeed.pauses(begun, time.time())
+    except Exception:  # noqa: BLE001 - a bad state mustn't skip cleanup
+        return False
+    for start, end in found:
+        print(
+            f"The VM looks paused from {heavyjobs.clock(start)} to"
+            f" {heavyjobs.clock(end)}, for {heavyjobs.seconds(end - start)}: cron's"
+            " 5-minute speed probes stopped. Tests that ran out of time on waking say"
+            " nothing of the code: run it again.",
+            flush=True,
+        )
+    return bool(found)
 
 
 def restore_cores(cores):

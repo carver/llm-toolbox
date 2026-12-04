@@ -406,6 +406,15 @@ The builder's and the brief review's choices:
 - Limits, said in `-h`: a slowdown between 0.25x and 0.5x starts no spell and counts, so one that lasts becomes usual (the owner's thresholds); one past 4x that is the new normal reads as slow until `reset`; where no cron probes, as on the host, nothing is kept and the last 3 days judge alone.
 - Not built: `heavy speed` prints the last 3 days' medians, not the kept times. A host-side cron writing the real clock speed to the mount (offered as D) would replace the inference, and waits on A to C proving too little.
 
+### A failed check across a gap in cron's probes says the VM was paused (2026-12-04)
+
+On 2026-12-03 a landing's checks ran 11h51m and 19 tests failed or timed out. Cron's 5-minute probes, and every heavy probe, stopped from 16:30 to 04:20 PST, with no reboot: the VM was paused, likely with the host asleep, and the tests ran out of time on waking. The failure note blamed load, and the agent told the owner the machine had been slow.
+
+- A check that fails in a heavy job now first prints each gap over 15 minutes in machine-speed's cron readings that overlaps the check, running to the next reading or to now, as `The VM looks paused from … to …, for 11h55m … run it again.`
+- It reads the gaps between probes in the speed file (2000 rows: cron's and heavy's), so a check that ran on for hours after waking still finds the pause. Only where machine-speed holds cron readings: elsewhere probes come only at jobs' ends, and it claims nothing. A cron that stopped reads the same as a pause, hence "looks".
+- After a pause it leaves out the note that load may be why.
+- It reports and does not rerun: the owner picked the report from an /upskill pitch whose rerun was optional.
+
 ### The status line is the median of cron's last three probes (2026-11-30)
 
 The status line showed the newest probe of known speed, any probe's, so it moved with every probe: `cpu 0.5x` at 11:55 PST on 2026-11-30 and `cpu 0.9x` at 12:00, for the same 15.7 ms (the entry above).

@@ -76,6 +76,7 @@ in for now (clock).
 Nothing here raises: a probe or a file that fails is a Reading with a problem, for
 the job's one note."""
 
+import contextlib
 import fcntl
 import functools
 import json
@@ -111,6 +112,7 @@ RECENT_SECONDS = 300  # how old a probe may be to judge a job's end by
 CHILD_SECONDS = 10  # past which the after-exit probe is killed by its own alarm
 SPELL_FRESH = 20 * 60  # how old a slow spell's newest known probe may be to warn of it
 SLOW_SHOWN = 1 / 3  # the newest known factor under which a slow spell warns: 3x slower
+PAUSE_GAP = 15 * 60  # a gap in cron's 5-minute probes past this reads as a paused VM
 
 
 class Reading(NamedTuple):
@@ -375,6 +377,30 @@ def in_spell(state, now):
         return (now - newest).total_seconds() <= SPELL_FRESH
     except Exception:  # noqa: BLE001 - a state that makes no sense holds no spell
         return False
+
+
+def pauses(start, end):
+    """The (from, to) epoch spans, overlapping start..end, in which no probe went into
+    the speed file for more than PAUSE_GAP: the VM was most likely paused, as when the
+    host sleeps. A span runs to the next probe, or to end when there is none since.
+    Only where cron probes every 5 minutes, as machine-speed's readings show; elsewhere
+    probes come only at jobs' ends, and an empty list."""
+    if not alert_state().get("readings"):
+        return []
+    try:
+        text = speed_file().read_text(errors="replace")
+    except (AttributeError, OSError):
+        return []
+    times = []
+    for raw in text.splitlines():
+        with contextlib.suppress(ValueError):
+            times.append(datetime.fromisoformat(raw.partition("\t")[0]).timestamp())
+    times.sort()
+    return [
+        (begun, done)
+        for begun, done in zip(times, [*times[1:], end], strict=True)
+        if done - begun > PAUSE_GAP and done > start
+    ]
 
 
 def kept(state):

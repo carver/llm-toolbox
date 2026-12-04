@@ -26,15 +26,37 @@ BUNDLED = {
     "update-config",
 }
 
+# Top-level folders of a Linux filesystem, which `/tmp` and the like name as paths.
+# Not `run`, which names a skill as well.
+FILESYSTEM_DIRS = {
+    "bin",
+    "boot",
+    "dev",
+    "etc",
+    "home",
+    "lib",
+    "media",
+    "mnt",
+    "opt",
+    "proc",
+    "root",
+    "srv",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+}
+
 SLASH = re.compile(r"`/([a-z][a-z0-9-]*)`")
 NAMED = re.compile(r"the `([a-z][a-z0-9-]*)` skill")
 PATH = re.compile(r"~/\.agents/skills/([a-z][a-z0-9-]*)(/[\w./-]*\w)?")
 
 
 def broken_refs(text: str) -> list[str]:
+    slashed = [name for name in SLASH.findall(text) if name not in FILESYSTEM_DIRS]
     broken = [
         f"/{name}"
-        for name in SLASH.findall(text) + NAMED.findall(text)
+        for name in slashed + NAMED.findall(text)
         if name not in INSTALLED | BUILTIN | BUNDLED
     ]
     for name, rest in PATH.findall(text):
@@ -45,18 +67,18 @@ def broken_refs(text: str) -> list[str]:
     return broken
 
 
-def without_removed_lines(patch: str) -> str:
-    """A patch's text minus the upstream lines it removes, which this repo doesn't name."""
+def own_lines(patch: str) -> str:
+    """The lines of a patch this repo wrote: its `# Why:` notes and the lines it
+    adds. Its removed and context lines are upstream's text, which this repo doesn't
+    name."""
     return "".join(
-        line
-        for line in patch.splitlines(keepends=True)
-        if not line.startswith("-") or line.startswith("---")
+        line for line in patch.splitlines(keepends=True) if line.startswith(("#", "+"))
     )
 
 
 def refs_text(doc: Path) -> str:
     text = doc.read_text()
-    return without_removed_lines(text) if doc.suffix == ".patch" else text
+    return own_lines(text) if doc.suffix == ".patch" else text
 
 
 def docs() -> list[Path]:
@@ -93,8 +115,21 @@ def test_claude_codes_bundled_skills_are_not_broken_refs() -> None:
     assert broken_refs(text) == []
 
 
-def test_a_patch_s_removed_lines_are_not_refs() -> None:
+def test_a_filesystem_path_is_not_a_skill_ref() -> None:
+    text = (
+        "Write it under `$TMPDIR`, else `/tmp`, never `/home` or `/var`; run `/nope`."
+    )
+    assert broken_refs(text) == ["/nope"]
+
+
+def test_a_patch_s_upstream_lines_are_not_refs() -> None:
+    patch = "@@ -1,2 +1,2 @@\n Upstream keeps it under `/nope`.\n+Then run `/nope`.\n"
+    assert broken_refs(own_lines(patch)) == ["/nope"]
+
+
+def test_a_patch_s_own_lines_are_its_notes_and_added_lines() -> None:
     patch = (
+        "# Why: so `/build` runs first.\n"
         "--- a/SKILL.md\n"
         "+++ b/SKILL.md\n"
         "@@ -1,3 +1,3 @@\n"
@@ -102,11 +137,9 @@ def test_a_patch_s_removed_lines_are_not_refs() -> None:
         "-Write it to `/tmp`, then run `/retro`.\n"
         "+Publish it, then run `/upskill`.\n"
     )
-    assert without_removed_lines(patch) == (
-        "--- a/SKILL.md\n"
+    assert own_lines(patch) == (
+        "# Why: so `/build` runs first.\n"
         "+++ b/SKILL.md\n"
-        "@@ -1,3 +1,3 @@\n"
-        " Then run `/build`.\n"
         "+Publish it, then run `/upskill`.\n"
     )
 

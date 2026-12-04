@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Find Claude Code's settings, and the other fields its schemas describe, by name or
+description, in the installed binary.
+
+    cc-settings PATTERN            fields whose name or description matches PATTERN
+    cc-settings --full PATTERN     whole descriptions, not cut at 200 characters
+    cc-settings --all PATTERN      with the fields described as @internal too
+    cc-settings --binary PATH PATTERN
+
+PATTERN is a regular expression, matched case-insensitively. Each match prints as
+`name: description`, one line for each distinct description, sorted, at most 30 lines
+and then how many more; a description longer than 200 characters is cut with `…`.
+Exits 0 with a match, 1 with none, 2 on a bad pattern, a binary it can't read, or no
+`claude` on PATH.
+
+Claude Code's settings are zod schemas compiled into its binary, each field written
+as `name:<type>.describe("...")`. Finding `autoCompactWindow` with strings and grep
+took an agent 8 calls on 2026-12-03 (ugrep's complexity limit, a regex error, an
+83 KB output); this takes one call and about a second. It reads the binary that
+`claude` on PATH resolves to. Not every field is found: one whose type holds a `:`
+or braces before its `.describe` (an object, such as statusLine or theme) is missed,
+so a miss here isn't proof the setting doesn't exist. The matches also hold the
+fields of tool inputs and hook payloads, not only settings. A description keeps the
+source's `${...}` slots, where the source fills in a value.
+"""
+
+import argparse
+import re
+import shutil
+import sys
+from pathlib import Path
+
+SHOWN = 30
+CUT = 200  # characters of a description shown without --full
+INTERNAL = "@internal"
+DESCRIBE = b".describe("
+LONGEST = 2000  # bytes a description may run to
+# The field's name, then its type with no `:` or braces, right before `.describe(`.
+NAME = re.compile(rb"([A-Za-z_][A-Za-z0-9_]{2,}):[^:{}]{0,160}\Z")
+ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|.)", re.DOTALL)
+WHITE = {"n": " ", "t": " ", "r": " "}
+
+
+def unescaped(text):
+    """A JS string literal's text as it reads: `\\u2014` a dash, `\\n` a space (one
+    line a field), `\\'` a quote."""
+
+    def one(match):
+        code = match.group(1)
+        return chr(int(code[1:], 16)) if len(code) == 5 else WHITE.get(code, code)
+
+    return ESCAPE.sub(one, text)
+
+
+def closing(data, quote, start, stop):
+    """Where the literal opened just before start closes: the first quote not
+    escaped by a backslash, or -1 before stop."""
+    at = start
+    while True:
+        at = data.find(quote, at, stop)
+        if at < 0:
+            return -1
+        slashes = len(data[start:at]) - len(data[start:at].rstrip(b"\\"))
+        if slashes % 2 == 0:
+            return at
+        at += 1
+
+
+def fields(data):
+    """{name: {description}} of the fields the binary's bytes describe."""
+    found = {}
+    at = data.find(DESCRIBE)
+    while at >= 0:
+        start = at + len(DESCRIBE)
+        quote = data[start : start + 1]
+        if quote in (b'"', b"'", b"`"):
+            end = closing(data, quote, start + 1, start + 1 + LONGEST)
+            name = NAME.search(data, max(0, at - 200), at)
+            if end > 0 and name:
+                text = unescaped(data[start + 1 : end].decode("utf-8", "replace"))
+                found.setdefault(name.group(1).decode(), set()).add(text)
+        at = data.find(DESCRIBE, start)
+    return found
+
+
+def shown(text, full):
+    return text if full or len(text) <= CUT else text[:CUT].rstrip() + "…"
+
+
+def default_binary():
+    found = shutil.which("claude")
+    return Path(found).resolve() if found else None
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("pattern", help="a regular expression, case ignored")
+    parser.add_argument("--binary", type=Path, help="the Claude Code binary to read")
+    parser.add_argument("--full", action="store_true", help="whole descriptions")
+    parser.add_argument("--all", action="store_true", help="@internal fields too")
+    args = parser.parse_args(argv)
+    try:
+        wanted = re.compile(args.pattern, re.IGNORECASE)
+    except re.error as error:
+        print(f"cc-settings: bad pattern: {error}", file=sys.stderr)
+        return 2
+    binary = args.binary or default_binary()
+    if binary is None:
+        print("cc-settings: no `claude` on PATH; give --binary", file=sys.stderr)
+        return 2
+    try:
+        data = binary.read_bytes()
+    except OSError as error:
+        print(f"cc-settings: can't read {binary}: {error.strerror}", file=sys.stderr)
+        return 2
+    lines = [
+        f"{name}: {shown(text, args.full)}"
+        for name, texts in sorted(fields(data).items())
+        for text in sorted(texts)
+        if (args.all or not text.startswith(INTERNAL))
+        and (wanted.search(name) or wanted.search(text))
+    ]
+    if not lines:
+        print(f"cc-settings: no field matches {args.pattern!r}", file=sys.stderr)
+        return 1
+    print(*lines[:SHOWN], sep="\n")
+    if len(lines) > SHOWN:
+        print(f"... {len(lines) - SHOWN} more: narrow the pattern")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

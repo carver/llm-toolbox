@@ -975,6 +975,15 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$MACHINE_SPEED_SENDER` stands in for the sender and `$MACHINE_SPEED_NOW` for
   the clock; `$PERF_PROMISES_DIR`, `$HEAVY_SPEED_PROBE`, `$HEAVY_STAT` and
   `$HEAVY_DIR` are heavy's.
+- **cc-settings**: finds Claude Code's settings, and the other fields its
+  schemas describe, by name or description: `cc-settings compact` prints
+  `autoCompactWindow: Auto-compact window for this model, …`, one line for each
+  distinct description, at most 30, each cut at 200 characters (`--full` for
+  whole ones), without the `@internal` fields (`--all` for those). It reads
+  the binary `claude` on PATH resolves to (`--binary` for another), in about a
+  second. A field whose type holds braces or a `:` before its description, such
+  as `statusLine` or `theme`, is missed, so a miss isn't proof a setting
+  doesn't exist.
 - **status-line**: Claude Code's status line, which `install.py` sets in the
   sandbox: the session's context size, then `machine-speed line`, as
   `ctx 312k · cpu 0.9x`. The size is the last call's input, cache included

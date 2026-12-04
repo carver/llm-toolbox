@@ -199,10 +199,19 @@ def test_guidelines_link_replaces_a_link_that_points_elsewhere(guidelines):
     assert not (home / ".agents" / "AGENTS.md.bak").exists()
 
 
+@pytest.fixture(autouse=True)
+def private_settings(tmp_path, monkeypatch):
+    """No test writes the owner's settings: main() runs the settings steps even with
+    --links, and a test without the settings fixture once added 32 hooks to the real
+    file."""
+    monkeypatch.setattr(
+        install, "SETTINGS", tmp_path / "home" / ".claude" / "settings.json"
+    )
+
+
 @pytest.fixture
 def settings(tmp_path, monkeypatch):
-    path = tmp_path / "home" / ".claude" / "settings.json"
-    monkeypatch.setattr(install, "SETTINGS", path)
+    path = install.SETTINGS
     monkeypatch.setattr(install, "BIN_DST", tmp_path / "home" / ".local" / "bin")
     return path
 
@@ -728,16 +737,23 @@ def test_an_update_report_that_cannot_run_does_not_fail_the_update(
     assert "skills-news" in capsys.readouterr().out
 
 
-def test_links_only_links_tools_and_skills_and_nothing_else(dirs, tools, monkeypatch):
+def test_links_only_links_and_sets_settings_and_nothing_else(dirs, tools, monkeypatch):
     skills, skill_dst = dirs
     make_skill(skills, "new-skill")
     src, dst = tools
     make_tool(src, "new-tool")
+    quiet = []
+    for name in ("register_hooks", "set_settings", "set_status_line"):
+        monkeypatch.setattr(
+            install, name, lambda quiet=False, name=name: ran(name, quiet)
+        )
+
+    def ran(name, was_quiet):
+        quiet.append((name, was_quiet))
+        return 0
+
     for name in (
         "link_guidelines",
-        "register_hooks",
-        "set_settings",
-        "set_status_line",
         "install_third_party_skills",
         "enable_git_hooks",
         "install_cron",
@@ -748,6 +764,11 @@ def test_links_only_links_tools_and_skills_and_nothing_else(dirs, tools, monkeyp
     assert install.main(["--links"]) == 0
 
     assert (dst / "new-tool").is_symlink() and (skill_dst / "new-skill").is_symlink()
+    assert quiet == [
+        ("register_hooks", True),
+        ("set_settings", True),
+        ("set_status_line", True),
+    ]
 
 
 def commit_in(path, env):
@@ -824,6 +845,48 @@ def test_a_merge_runs_install_links_in_the_main_tree_only(hooked):
     run_git(repo, env, "merge", "-q", "--ff-only", "side")
 
     assert runs(ran) == ["--links", "--links", "--links"]
+
+
+def test_links_moves_the_status_line_install_py_set_before(
+    dirs, tools, settings, monkeypatch, capsys
+):
+    """A landing that changes what install.py sets takes effect at the next commit or
+    pull, as the status line's move to status-line needed a full install.py run."""
+    monkeypatch.setenv("SANDBOX_VM_ID", "box")
+    settings.parent.mkdir(parents=True)
+    old = {"type": "command", "command": f"{install.BIN_DST / 'machine-speed'} line"}
+    settings.write_text(json.dumps({"statusLine": old}))
+
+    assert install.main(["--links"]) == 0
+
+    command = json.loads(settings.read_text())["statusLine"]["command"]
+    assert command == str(install.BIN_DST / "status-line")
+    assert "statusLine" in capsys.readouterr().out
+
+
+def test_links_says_nothing_of_settings_left_alone(
+    dirs, tools, settings, monkeypatch, capsys
+):
+    """A statusLine of the owner's, or a value set by hand, is reported by a full run,
+    not at every commit."""
+    monkeypatch.setenv("SANDBOX_VM_ID", "box")
+    install.main(["--links"])
+    data = json.loads(settings.read_text())
+    data["statusLine"] = {"type": "command", "command": "my-line"}
+    keys, value, _ = install.SETTINGS_VALUES[0]
+    parent = data
+    for key in keys[:-1]:
+        parent = parent[key]
+    parent[keys[-1]] = f"not {value!r}"
+    settings.write_text(json.dumps(data))
+    capsys.readouterr()
+
+    assert install.main(["--links"]) == 0
+
+    assert capsys.readouterr().out == ""
+    assert install.set_status_line() == 0 and install.set_settings() == 1
+    out = capsys.readouterr().out
+    assert "left alone" in out and "CONFLICT" in out
 
 
 def test_links_prints_nothing_when_nothing_changed(dirs, tools, capsys):

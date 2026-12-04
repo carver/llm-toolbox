@@ -205,14 +205,14 @@ def cron_lines(address: str | None, sandbox: bool) -> list[str]:
     return lines
 
 
-def set_status_line() -> int:
+def set_status_line(quiet: bool = False) -> int:
     """In the sandbox, set Claude Code's statusLine to status-line when none is
     set, or when it is the machine-speed line install.py set before; any other
-    is left, with how to add the segments. Returns 1 when the settings file
-    cannot be read as JSON."""
+    is left, with how to add the segments unless quiet. Returns 1 when the settings
+    file cannot be read as JSON."""
     if not in_sandbox():
         return 0
-    settings = load_settings("status line not set")
+    settings = load_settings("status line not set", quiet)
     if settings is None:
         return 1
     command = str(BIN_DST / STATUS_LINE_TOOL)
@@ -221,6 +221,8 @@ def set_status_line() -> int:
     if "statusLine" in settings:
         ours = isinstance(existing, dict) and existing.get("command") in (command, old)
         if not ours:
+            if quiet:
+                return 0
             say(
                 "statusLine is set already -- left alone; to show the context size"
                 " and the machine's speed, have its command print the output of"
@@ -340,12 +342,14 @@ def link_guidelines() -> int:
     return conflicts
 
 
-def load_settings(what: str) -> dict | None:
-    """None, after reporting it, when the settings file is not valid JSON."""
+def load_settings(what: str, quiet: bool = False) -> dict | None:
+    """None, after reporting it unless quiet, when the settings file is not valid
+    JSON."""
     try:
         return json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
     except json.JSONDecodeError:
-        say(f"CONFLICT {SETTINGS} is not valid JSON -- {what}")
+        if not quiet:
+            say(f"CONFLICT {SETTINGS} is not valid JSON -- {what}")
         return None
 
 
@@ -354,9 +358,10 @@ def save_settings(settings: dict):
     SETTINGS.write_text(json.dumps(settings, indent=2) + "\n")
 
 
-def register_hooks() -> int:
-    """Returns 1 when the settings file cannot be read as JSON."""
-    settings = load_settings("hooks not registered")
+def register_hooks(quiet: bool = False) -> int:
+    """Returns 1 when the settings file cannot be read as JSON; quiet says nothing
+    of that."""
+    settings = load_settings("hooks not registered", quiet)
     if settings is None:
         return 1
     changed = False
@@ -383,9 +388,10 @@ def register_hooks() -> int:
     return 0
 
 
-def set_settings() -> int:
-    """Returns the number of values not set: a broken settings file, or a value set by hand."""
-    settings = load_settings("settings values not set")
+def set_settings(quiet: bool = False) -> int:
+    """Returns the number of values not set: a broken settings file, or a value set by
+    hand, which quiet doesn't report."""
+    settings = load_settings("settings values not set", quiet)
     if settings is None:
         return 1
     conflicts = 0
@@ -400,7 +406,10 @@ def set_settings() -> int:
             say(f"set {name} = {value!r}, to {why}")
             changed = True
         elif parent[keys[-1]] != value:
-            say(f"CONFLICT {name} is {parent[keys[-1]]!r}, not {value!r} -- left alone")
+            if not quiet:
+                say(
+                    f"CONFLICT {name} is {parent[keys[-1]]!r}, not {value!r} -- left alone"
+                )
             conflicts += 1
     if changed:
         save_settings(settings)
@@ -593,13 +602,18 @@ def main(argv=None):
     parser.add_argument(
         "--links",
         action="store_true",
-        help="only prune stale links and link the tools and skills, printing only what "
-        "changed (the post-commit and post-merge hooks run this)",
+        help="only prune stale links, link the tools and skills and set Claude Code's "
+        "settings, printing only what changed (the post-commit and post-merge hooks "
+        "run this)",
     )
     args = parser.parse_args(argv)
     if args.links:
         prune_stale_links()
-        return 1 if link_skills() + link_tools() else 0
+        failed = link_skills() + link_tools()
+        # Settings left alone are a full run's to report, not every commit's.
+        for step in (register_hooks, set_settings, set_status_line):
+            step(quiet=True)
+        return 1 if failed else 0
     print("[llm-toolbox]")
     prune_stale_links()
     conflicts = (

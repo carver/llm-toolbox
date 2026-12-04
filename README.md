@@ -45,10 +45,11 @@ workspace `CLAUDE.md` (by default Claude Code skips `AGENTS.md` when any
 left alone.
 
 The repo's post-commit and post-merge hooks run `install.py --links` in the
-main worktree, which prunes stale links and links new tools and skills, so a
-tool or skill is ready once it's committed or pulled. The post-commit hook
-first runs `agent-commit-gate`'s line, which warns when an agent's fix commit
-changes a file its target didn't. Re-run the whole install
+main worktree, which prunes stale links, links new tools and skills and sets
+Claude Code's settings (hooks, values and the status line, saying nothing of
+those left alone), so a tool, skill or setting is ready once it's committed or
+pulled. The post-commit hook first runs `agent-commit-gate`'s line, which warns
+when an agent's fix commit changes a file its target didn't. Re-run the whole install
 by hand after a fresh clone or a change to `install.py`. It is idempotent and only touches
 links that point into this repo. If a name already belongs to some other
 skill, it reports the conflict and leaves it alone.

@@ -1,9 +1,11 @@
-"""Every env var a bin/ tool's -h names, its README entry names too.
+"""Every env var a bin/ tool's -h names or its code reads, its README entry names
+too, but for those it only passes through (test_env_documented.py's PASSED_THROUGH).
 
 A tool is documented twice, in its docstring (what -h prints) and in README.md,
-and an edit to one is easy to leave out of the other. A tool that is a link to
-another, such as claude-json to claude-fresh, prints its target's docstring and
-answers to its target's entry."""
+and an edit to one is easy to leave out of the other. A variable the docstring
+names only in prose is still one the code reads, so the code is checked as well.
+A tool that is a link to another, such as claude-json to claude-fresh, prints its
+target's docstring and answers to its target's entry."""
 
 import ast
 import re
@@ -11,30 +13,17 @@ from pathlib import Path
 
 import pytest
 
+from test_env_documented import (
+    TOOLS_WITH_DOCS,
+    TREES,
+    WRAPPERS,
+    env_rows,
+    passed_through,
+    reads,
+)
+
 ROOT = Path(__file__).resolve().parent
-TOOLS = sorted(p for p in (ROOT / "bin").iterdir() if p.is_file())
 ENV_VAR = re.compile(r"\$\{?([A-Z][A-Z0-9_]+)")
-ENV_TABLE = re.compile(r"^Environment[^\n]*:\n((?:[ \t]+\S[^\n]*\n?)+)", re.MULTILINE)
-ENV_ROW = re.compile(r"([ \t]+)([A-Z][A-Z0-9_]+)\b")
-
-
-def env_rows(docstring: str) -> list[tuple[str, str]]:
-    """The rows of a docstring's Environment tables (a line starting `Environment`
-    and ending in `:`, then indented lines), as (variable, description): a row opens
-    at the table's first indentation, and a line indented deeper continues its
-    description."""
-    rows: list[tuple[str, str]] = []
-    for block in ENV_TABLE.findall(docstring):
-        lines = block.splitlines()
-        indent = len(lines[0]) - len(lines[0].lstrip())
-        for line in lines:
-            listed = ENV_ROW.match(line)
-            if listed and len(listed.group(1)) == indent:
-                rows.append((listed.group(2), line[listed.end() :].strip()))
-            elif rows:
-                name, description = rows[-1]
-                rows[-1] = (name, f"{description} {line.strip()}")
-    return rows
 
 
 def env_vars(docstring: str) -> set[str]:
@@ -56,13 +45,46 @@ def readme_entry(name: str) -> str:
     return "\n".join(lines[start:end])
 
 
-@pytest.mark.parametrize("tool", TOOLS, ids=lambda p: p.name)
-def test_readme_names_every_env_var_the_help_names(tool):
-    docstring = ast.get_docstring(ast.parse(tool.read_text(encoding="utf-8"))) or ""
+def readme_misses(entry: str, docstring: str, tree: ast.Module) -> list[str]:
+    """The variables the docstring names or the code reads, other than those it only
+    passes through, that the README entry leaves out."""
+    named = env_vars(docstring) | {
+        name for name in reads(tree, WRAPPERS) if not passed_through(name)
+    }
+    return sorted(v for v in named if not re.search(rf"\b{v}\b", entry))
+
+
+TOOL_SAMPLE = '''"""Do a thing, with $FROM_DOLLAR set.
+
+Environment:
+  FROM_TABLE   a knob
+"""
+import os
+
+os.environ.get("FROM_CODE")
+os.environ.get("HOME")
+os.environ.get("https_proxy")
+os.environ.get("NAMED_ALREADY")
+'''
+
+
+def test_readme_misses_names_from_the_help_and_the_code():
+    tree = ast.parse(TOOL_SAMPLE)
+    entry = "- **tool**: does a thing; set `NAMED_ALREADY`."
+    assert readme_misses(entry, ast.get_docstring(tree), tree) == [
+        "FROM_CODE",
+        "FROM_DOLLAR",
+        "FROM_TABLE",
+        "https_proxy",
+    ]
+
+
+@pytest.mark.parametrize("tool", TOOLS_WITH_DOCS, ids=lambda p: p.name)
+def test_readme_names_every_env_var_the_help_names_or_the_code_reads(tool):
+    tree = TREES[tool]
     entry_name = tool.resolve().name
-    entry = readme_entry(entry_name)
-    missing = sorted(
-        {v for v in env_vars(docstring) if not re.search(rf"\b{v}\b", entry)}
+    missing = readme_misses(
+        readme_entry(entry_name), ast.get_docstring(tree) or "", tree
     )
     assert not missing, f"README's {entry_name} entry doesn't name {missing}"
 

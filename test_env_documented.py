@@ -2,8 +2,8 @@
 A variable its Environment table describes as for the tests is named after the tool
 or a lib/ module (CODING_STANDARDS.md, Tools).
 
-A tool's docstring is its -h, and test_readme_env.py holds its README entry to that,
-so a variable the code reads but the docstring leaves out is one nobody can find.
+A tool's docstring is its -h, so a variable the code reads but the docstring leaves
+out is one nobody can find (test_readme_env.py holds the README entry to both).
 A read is `os.environ.get`, `.setdefault` or `.pop`, `os.getenv`, `os.environ[...]`
 or `in os.environ` with a literal name, or a call with a literal name to a function
 of these files that reads the variable one of its parameters names, such as
@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from test_readme_env import env_rows
-
 ROOT = Path(__file__).resolve().parent
+ENV_TABLE = re.compile(r"^Environment[^\n]*:\n((?:[ \t]+\S[^\n]*\n?)+)", re.MULTILINE)
+ENV_ROW = re.compile(r"([ \t]+)([A-Z][A-Z0-9_]+)\b")
 SOURCES = sorted(
     [p for p in (ROOT / "bin").iterdir() if p.is_file()]
     + list((ROOT / "lib").rglob("*.py"))
@@ -34,6 +34,25 @@ PASSED_THROUGH = {
     "AI_AGENT": "Claude Code sets it in its shells",
 }
 PASSED_THROUGH_PREFIXES = ("GIT_",)  # git's own, set inside hooks
+
+
+def env_rows(docstring: str) -> list[tuple[str, str]]:
+    """The rows of a docstring's Environment tables (a line starting `Environment`
+    and ending in `:`, then indented lines), as (variable, description): a row opens
+    at the table's first indentation, and a line indented deeper continues its
+    description."""
+    rows: list[tuple[str, str]] = []
+    for block in ENV_TABLE.findall(docstring):
+        lines = block.splitlines()
+        indent = len(lines[0]) - len(lines[0].lstrip())
+        for line in lines:
+            listed = ENV_ROW.match(line)
+            if listed and len(listed.group(1)) == indent:
+                rows.append((listed.group(2), line[listed.end() :].strip()))
+            elif rows:
+                name, description = rows[-1]
+                rows[-1] = (name, f"{description} {line.strip()}")
+    return rows
 
 
 def parse(path):

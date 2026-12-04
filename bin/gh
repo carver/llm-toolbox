@@ -1,0 +1,134 @@
+#!/usr/bin/env -S python3 -I -S
+"""A shim in front of GitHub's gh: it deletes the HTTP 401 responses in gh's cache,
+then becomes the real gh.
+
+  gh ARGS...    runs the real gh with ARGS, as if this shim weren't there
+
+gh keeps API responses in its cache folder (`gh api --cache`, and extensions built on
+go-gh), each a raw HTTP dump that starts with its status line, and serves one again
+without reaching GitHub until it expires. A 401 saved while authentication was broken
+("Bad credentials", "non-200 OK status code: 401 Unauthorized") would then be served
+after the credentials work again. So before each call the shim deletes every file in
+the cache folder whose status line is 401, says on stderr how many when there were
+any, and then execs the real gh. A real 401 still fails the call that gets it, and is
+gone from the cache before the next call.
+
+The real gh is the next `gh` on PATH that isn't this shim (links resolved), such as
+/usr/bin/gh; run that path to bypass the shim. The shim execs it, so gh runs in the
+shim's process with its arguments, environment, stdin, stdout and stderr untouched:
+prompts, colors, gh's TTY checks, its exit status and signals all work as without the
+shim. `gh -h` is gh's own help, not this text; read this file for it. A cache file
+the shim can't read or delete is skipped, and so is anything there that isn't a
+regular file, such as a link or a FIFO. A note it can't write, as to a closed pipe,
+is dropped and gh still runs. It never reads gh's credentials, its config or the
+cached responses' bodies: only the first bytes of each cache file.
+
+Environment:
+  XDG_CACHE_HOME        gh's cache folder is $XDG_CACHE_HOME/gh when it's set, else
+                        $HOME/.cache/gh, as gh itself finds it
+  LLM_TOOLBOX_GH_SHIM   set by the shim for the gh it runs, to the shims it went
+                        through: a shim that finds it set, such as the installed one
+                        reached from a worktree's bin/gh, skips those and the cache,
+                        and execs the next gh
+
+Exit status: the real gh's; 127 when no other gh is on PATH.
+"""
+
+import os
+import signal
+import stat
+import sys
+
+GUARD = "LLM_TOOLBOX_GH_SHIM"
+# Python ignores these; an ignored signal stays ignored across exec, so they go back
+# to their defaults first (a closed pipe on gh's stdout then ends it quietly).
+IGNORED_BY_PYTHON = (signal.SIGPIPE, signal.SIGXFSZ)
+
+
+def say(message: str) -> None:
+    """Writes ``message`` on stderr; a stderr that can't take it, such as a closed
+    pipe, loses it rather than stopping gh from running."""
+    try:
+        sys.stderr.write(f"gh (llm-toolbox shim): {message}\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+def real_gh(skip: set[str]) -> str | None:
+    """The first gh on PATH whose resolved path isn't in ``skip``."""
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(folder or ".", "gh")
+        if (
+            os.path.isfile(candidate)
+            and os.access(candidate, os.X_OK)
+            and os.path.realpath(candidate) not in skip
+        ):
+            return candidate
+    return None
+
+
+def cache_folder() -> str | None:
+    """gh's cache folder, as go-gh's config.CacheDir finds it on Linux and macOS."""
+    if xdg := os.environ.get("XDG_CACHE_HOME"):
+        return os.path.join(xdg, "gh")
+    if home := os.environ.get("HOME"):
+        return os.path.join(home, ".cache", "gh")
+    return None
+
+
+def is_401(path: str) -> bool:
+    """Whether the cache file at ``path`` starts with a 401 status line, such as
+    `HTTP/1.1 401 Unauthorized`."""
+    try:
+        with open(path, "rb") as cached:
+            head = cached.read(16)
+    except OSError:
+        return False
+    parts = head.split(b" ", 2)
+    return len(parts) == 3 and parts[0].startswith(b"HTTP/") and parts[1] == b"401"
+
+
+def delete_cached_401s(folder: str) -> int:
+    """Deletes each cached response in ``folder`` whose status is 401, skipping any
+    it can't; returns how many went."""
+    deleted = 0
+    for parent, _, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(parent, name)
+            try:
+                # A link or a FIFO is passed over: opening a FIFO with no writer
+                # would block every gh call.
+                regular = stat.S_ISREG(os.lstat(path).st_mode)
+            except OSError:
+                continue
+            if not regular or not is_401(path):
+                continue
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            deleted += 1
+    return deleted
+
+
+def main() -> int:
+    me = os.path.realpath(__file__)
+    passed = [shim for shim in os.environ.get(GUARD, "").split(os.pathsep) if shim]
+    gh = real_gh({me, *passed})
+    if gh is None:
+        say("no other gh on PATH; install GitHub's gh (https://cli.github.com)")
+        return 127
+    folder = None if passed else cache_folder()
+    if folder and (deleted := delete_cached_401s(folder)):
+        plural = "s" * (deleted != 1)
+        say(f"deleted {deleted} cached 401 response{plural} from {folder}")
+    for number in IGNORED_BY_PYTHON:
+        signal.signal(number, signal.SIG_DFL)
+    os.execve(
+        gh, ["gh", *sys.argv[1:]], {**os.environ, GUARD: os.pathsep.join([*passed, me])}
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2255,3 +2255,58 @@ chose 72 hours over 24, so a session can come back to its shots days later. A
 box-wide /tmp reaper and a default inside the session's scratch folder were the
 alternatives: the reaper would be a new gate that deletes files across tools, and
 the scratch folder layout is Claude Code's, undocumented, and never cleaned either.
+
+## gh
+
+### A shim named gh deletes cached 401s, then execs gh (2026-12-04)
+
+gh keeps `gh api --cache` responses in `$XDG_CACHE_HOME/gh`, else `~/.cache/gh`
+(go-gh v2.13.0's `config.CacheDir`, which gh 2.97.0 uses), and stores every response
+under 500 except a 403 (`isCacheableResponse` in go-gh's `pkg/api/cache.go`), 401s
+included, as the raw HTTP dump `Response.Write` makes, status line first. A 401
+cached while the sandbox's GitHub authentication was broken was served again after
+it worked, on 2026-11-24, 11-25 and 12-04; WORKSPACE_CLAUDE.md had agents delete
+those files by hand.
+
+- The owner chose a shim that shadows gh over a separate command to remember. It is
+  `bin/gh`, linked into `~/.local/bin`, which comes before `/usr/bin` in agent shells
+  and in `bash -lc` cron jobs; a bare cron line's PATH has only `/usr/bin:/bin`, so
+  it runs the real gh.
+- It clears the cache before every call and then execs the real gh, so a stale 401
+  is never served and a real one fails only the call that gets it. The first
+  version ran gh as a child, and after a non-zero exit deleted the cached 401s and
+  ran the command once more. The review of it found that the rerun could repeat a
+  side effect (a POST that GitHub saved before answering 502, rerun because some
+  older 401 sat in the cache), ran again after gh died of a signal, broke Ctrl-C in
+  a bash loop (the shim exited normally with 130), and couldn't rerun under cron,
+  whose stdin is a pipe. The owner chose clearing first: no child, no signal
+  forwarding, no stdin to replay, and gh's pid, exit status and signal death are
+  the shim's.
+- It finds a 401 by the cache files' status lines rather than by gh's stderr, and
+  deletes only those files, so the rest of the cache stays. A file it can't read or
+  delete is skipped, never a traceback or a changed exit status.
+- `LLM_TOOLBOX_GH_SHIM` lists the shims a call went through. A worktree's `bin/gh`
+  ahead of the installed one would otherwise find the installed one as "the next gh",
+  which, by the same rule, finds the worktree's again, forever. A shim that finds
+  it set skips the cache, which the first shim cleared. gh passes its environment on
+  to what it starts (extensions, `gh alias` shell commands), so a gh started inside
+  one of those finds the variable set too and skips the scan.
+- gh gets SIGPIPE and SIGXFSZ at their defaults even when the shim's caller ignored
+  them: Python ignores both, an ignored signal stays ignored across exec, and the shim
+  can't tell its own ignoring from the caller's, so it resets both. This is the one
+  way gh under the shim differs from `/usr/bin/gh` run directly.
+- Only regular files are read: a link is passed over, and a FIFO would block the
+  open, and with it every gh call.
+- It stays Python, like every tool in bin/, run with `python3 -I -S` (the exception
+  CODING_STANDARDS.md records). The cache scan costs about 2 ms warm and 9 ms cold
+  on the real 57-file cache. Measured on 2026-12-04 with `heavy --alone` hyperfine,
+  200 calls each, with no outside-load warning: the shim in front of a gh linked to
+  `/bin/true`, with a copy of that cache, took 26.1 ms mean (22.3 ms fastest), and
+  `/bin/true` alone 1.1 ms, so about 25 ms a call; `python3 -I -S -c pass` took
+  7.0 ms in the run before. Against the real `gh --version`, which itself varied
+  from 42 to 144 ms in that run, the shim's cost was lost in the noise. The brief's
+  line for rewriting it in sh was 50 ms.
+  The scan walks the whole cache on every call, so its cost grows with the cache:
+  gh doesn't prune the run-log zips it keeps there, which were 50 of the 57 files on
+  2026-12-04. The scan reads 16 bytes of
+  each file, so its cost follows the file count, not the zips' size.

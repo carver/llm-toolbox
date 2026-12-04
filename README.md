@@ -1229,6 +1229,19 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   (`$YT_TRANSCRIPT_CACHE` overrides), and exits 3 when YouTube refuses the
   request (it blocks IPs that fetch a lot), so callers can retry later.
 
+- **gh**: a shim that `install.py` puts ahead of GitHub's gh on PATH. gh caches
+  API responses (`gh api --cache`) and serves a cached `401` ("Bad
+  credentials") again after authentication works, without asking GitHub. Before
+  each call the shim deletes each cache file whose status line is 401, in
+  `$XDG_CACHE_HOME/gh` or else `$HOME/.cache/gh`, says how many when there were
+  any, and execs the real gh, so a real 401 fails only the call that gets it.
+  A cache file it can't delete is skipped. Arguments, environment, the three
+  standard streams, the exit status and signals are gh's own, so prompts and TTY
+  output work, and `gh -h` is gh's own help: the shim's is the docstring in
+  `bin/gh`. The real gh is the next `gh` on PATH after the shim; run
+  `/usr/bin/gh` to bypass it. `$LLM_TOOLBOX_GH_SHIM` lists the shims a call went
+  through, so a worktree's `bin/gh` ahead of the installed one execs past it.
+
 - **gh-src**: `gh-src OWNER/REPO REF` prints the path of a checkout of a GitHub
   repo at a tag, branch or commit SHA, for reading and grepping another
   project's source rather than fetching it file by file with `gh api`. The first

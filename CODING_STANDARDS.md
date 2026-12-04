@@ -13,7 +13,7 @@ The rules a reviewer holds this repo's code to. The global standards in `~/.agen
 
 ## Tools in `bin/`
 
-- The first line is `#!/usr/bin/env python3` for a tool that needs only the standard library, or `#!/usr/bin/env -S uv run --quiet --script` with an inline `# /// script` block that pins every dependency. Never a `.venv`: the host and the sandbox share the repo, and a venv works for one machine's Python.
+- The first line is `#!/usr/bin/env python3` for a tool that needs only the standard library, or `#!/usr/bin/env -S uv run --quiet --script` with an inline `# /// script` block that pins every dependency. Never a `.venv`: the host and the sandbox share the repo, and a venv works for one machine's Python. The exception is `gh`, a shim every gh call goes through, which starts with `#!/usr/bin/env -S python3 -I -S` to skip site-packages and save start-up time. Its `-h` is also the exception to the next rule: it goes to the real gh, so the shim's help is its docstring, read in `bin/gh`.
 - The module docstring is the help: `-h` prints it, and it says what the tool does, its options, its environment variables and its exit statuses. The tool's README entry says the same in brief. Every environment variable `-h` names or the code reads, the README entry names too, but for one it only passes through, such as `PATH` (`test_readme_env.py`).
 - Agents read the output, and every character costs tokens. The default output is the short form: a summary line, the few lines that matter, never a whole log. A longer form goes behind a flag.
 - A failure prints one line saying what failed and what to do, on stderr, and exits non-zero. Distinct outcomes get distinct exit statuses, listed in the docstring, so a caller can branch without parsing text.

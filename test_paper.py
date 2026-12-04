@@ -247,7 +247,7 @@ def test_meta_backs_off_and_retries(cache, capsys, failure):
     assert 0 < sleeps[0] < sleeps[1]
 
 
-def test_backoff_honours_retry_after(cache, capsys):
+def test_backoff_honors_retry_after(cache, capsys):
     limited = status(429, RATE_LIMITED, {"Retry-After": "17"})
     http = FakeHTTP(("GET", "/paper/", [limited, ok(ATTENTION)]))
     code, _, _, sleeps = run(capsys, ["meta", "1706.03762"], http)

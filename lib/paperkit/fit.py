@@ -18,7 +18,7 @@ if TYPE_CHECKING:  # Typst, which the status block doesn't need
 
 # lib.typ's watermark lines; its footer starts with both
 DRAFT_MARKS = ("DRAFT", "not for submission")
-INK = 160  # a pixel darker than this is ink; the watermark (88% grey) isn't
+INK = 160  # a pixel darker than this is ink; the watermark (88% gray) isn't
 FOUND = 0.45  # the share of a PDF line a paper.typ line must hold to be its source
 SHORT = 0.25  # a paragraph's last line under this share of the page's typical line is a widow
 # A PDF line with fewer letters than this is found with the line before it

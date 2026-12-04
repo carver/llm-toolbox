@@ -180,7 +180,7 @@ def probe_lock(path):
 
 
 def after_exit_off():
-    """HEAVY_SPEED_AFTER_EXIT=0, honoured only while PERF_PROMISES_DIR is set."""
+    """HEAVY_SPEED_AFTER_EXIT=0, honored only while PERF_PROMISES_DIR is set."""
     return bool(os.environ.get("PERF_PROMISES_DIR")) and (
         os.environ.get("HEAVY_SPEED_AFTER_EXIT") == "0"
     )
@@ -265,7 +265,7 @@ def probe():
 
 
 def faked():
-    """The HEAVY_SPEED_PROBE file, honoured only while PERF_PROMISES_DIR is set."""
+    """The HEAVY_SPEED_PROBE file, honored only while PERF_PROMISES_DIR is set."""
     if not os.environ.get("PERF_PROMISES_DIR"):
         return None
     return os.environ.get("HEAVY_SPEED_PROBE") or None

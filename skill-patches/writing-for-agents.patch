@@ -1,4 +1,4 @@
-# Why: Fix a no-op word by deleting it or naming the behaviour, not with an intensifier that current models over-apply.
+# Why: Fix a no-op word by deleting it or naming the behavior, not with an intensifier that current models over-apply.
 # Why: American spellings, so the skill doesn't prime British ones.
 --- a/SKILL.md
 +++ b/SKILL.md

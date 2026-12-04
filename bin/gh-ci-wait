@@ -93,14 +93,14 @@ TEST_LINES = 10
 TAIL_LINES = 5
 LOG_WIDTH = 200
 SHA = re.compile(r"[0-9a-fA-F]{7,40}")
-# The test lines of pytest's short summary and of nextest's, once colours are out.
+# The test lines of pytest's short summary and of nextest's, once colors are out.
 TEST_LINE = re.compile(
     r"^(?:FAILED |ERROR |(?:FAIL|TIMEOUT|SIGSEGV|SIGABRT|LEAK-FAIL) \[)"
 )
 PYTEST_FAILED = re.compile(r"^FAILED (\S+?)::")
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
-# Colour codes, as escapes and as GitHub's log writes them, a literal `^[`.
-COLOUR = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*[A-Za-z]")
+# Color codes, as escapes and as GitHub's log writes them, a literal `^[`.
+COLOR = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*[A-Za-z]")
 DONE_LINE = "##[error]Process completed"
 # What gh says when the PR doesn't exist.
 NO_PR = re.compile(r"Could not resolve to a PullRequest|no pull requests found")
@@ -413,9 +413,9 @@ class Waiter:
 
 
 def clean(text: str) -> str:
-    """Log text cut to printable characters: colour codes, control, format (bidi)
+    """Log text cut to printable characters: color codes, control, format (bidi)
     and separator characters out, 200 at most."""
-    text = COLOUR.sub("", text)
+    text = COLOR.sub("", text)
     kept = "".join(
         ch for ch in text if ch == " " or unicodedata.category(ch)[0] not in {"C", "Z"}
     )
@@ -424,11 +424,11 @@ def clean(text: str) -> str:
 
 def log_texts(log: str) -> list[str]:
     """The text of each line of `--log-failed`, `job<TAB>step<TAB>stamp text`, with the
-    BOM, the stamp and colour codes out."""
+    BOM, the stamp and color codes out."""
     texts = []
     for line in log.splitlines():
         text = line.split("\t", 2)[-1].replace("﻿", "")
-        texts.append(COLOUR.sub("", STAMP.sub("", text)).strip())
+        texts.append(COLOR.sub("", STAMP.sub("", text)).strip())
     return texts
 
 

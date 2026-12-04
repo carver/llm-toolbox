@@ -2,7 +2,7 @@
 // paper.toml's `template` names a project's own instead, which exports the same three functions
 // (lib.typ says what each does).
 // US Letter, 1-inch margins, Libertinus Serif 11 pt (Typst's own font), numbered sections, a
-// centred title block with the authors and an inset abstract.
+// centered title block with the authors and an inset abstract.
 
 #let paper(title: none, authors: (), abstract: none, body) = {
   set document(title: title) if title != none

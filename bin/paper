@@ -109,7 +109,7 @@ exists. Matches aren't ranked by relevance, so use search for the few best
 papers on a topic and sweep for everything that matches. sweep has no
 OpenAlex fallback.
 
-stats summarises requests.jsonl in the cache, a line per request paper makes
+stats summarizes requests.jsonl in the cache, a line per request paper makes
 (service, URL without its query, status, attempts, pacing wait, backoff;
 never parameters or keys), per service over the last --hours (default 24):
 how requests ended, extra attempts, backoff, pacing waits and the busiest
@@ -157,7 +157,7 @@ on a lock file in the cache.
 PDF and web page downloads aren't paced.
 
 Rate limits (HTTP 429, including Semantic Scholar's JSON error object), 5xx
-and timeouts are retried with exponential backoff, honouring Retry-After: up
+and timeouts are retried with exponential backoff, honoring Retry-After: up
 to 6 attempts and 2 minutes of waiting. Don't sleep and retry yourself.
 
 When Semantic Scholar still fails after those retries, meta, search and cites
@@ -2781,7 +2781,7 @@ def ascii_letters(name: str) -> str:
 
 
 def cmd_stats(client: Client, args: argparse.Namespace) -> int:
-    """A line per service summarising the request log over the last --hours."""
+    """A line per service summarizing the request log over the last --hours."""
     since = time.time() - args.hours * 3600
     by_service: dict[str, list[dict[str, Any]]] = {}
     for entry in logged_requests(client.cache / "requests.jsonl"):

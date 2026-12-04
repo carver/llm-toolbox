@@ -9,7 +9,7 @@ shell; in $(...), backticks and <(...); and in the command bgrun runs. It reads 
 from --body-file FILE or -F FILE, and from --body TEXT or -b TEXT, in each form gh's
 flag parser takes (-FFILE, --body=TEXT, -dF FILE). The text goes to the slop-lint beside
 this hook on stdin, and a finding refuses the command with slop-lint's lines, each
-labelled with the file's path (or `body` for inline text), and the way out: fix the
+labeled with the file's path (or `body` for inline text), and the way out: fix the
 text, or end a line slop-lint wrongly flags with `<!-- slop-lint: ignore -->`.
 install.py registers it in ~/.claude/settings.json.
 
@@ -440,7 +440,7 @@ def substitution_output(substitution: str, found: Scan, post: Post) -> str | Non
 
 
 def file_body(word: str, found: Scan, post: Post) -> Body | None:
-    """The body of ``post`` in the file a word names, as gh will read it, labelled
+    """The body of ``post`` in the file a word names, as gh will read it, labeled
     with its path; None when the hook can't know it."""
     if "$" in word or "`" in word or MARK.search(word) or word in STDIN:
         return None

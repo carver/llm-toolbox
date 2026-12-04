@@ -38,13 +38,13 @@ def wilson(hits: int, total: int, z: float = 1.96) -> tuple[float, float]:
     if total <= 0:
         raise ValueError(f"no replies to take a rate of ({hits}/{total})")
     p = hits / total
-    centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+    center = (p + z * z / (2 * total)) / (1 + z * z / total)
     half = (
         z
         / (1 + z * z / total)
         * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
     )
-    return max(0.0, centre - half), min(1.0, centre + half)
+    return max(0.0, center - half), min(1.0, center + half)
 
 
 def display(entry: dict[str, Any]) -> str:

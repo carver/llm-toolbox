@@ -772,7 +772,7 @@ def secrets_file_names(env):
 def check_env(env, base):
     """`env` for a check: CHECK_BASE set to `base` (None: unset), every secret-named
     variable, every name the secrets file exports and BASH_ENV left out,
-    SECRETS_FILE_NAME emptied once read, so a startup file that honours it sources no
+    SECRETS_FILE_NAME emptied once read, so a startup file that honors it sources no
     secrets file in a bash the check starts, and CHECK_QUEUE_EXIT and AT_COMMIT left
     out, so nothing the check starts takes itself for a commit's, nor WAITED_NAME, a
     wait already counted."""

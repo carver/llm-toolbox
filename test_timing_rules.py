@@ -232,7 +232,7 @@ def caught(find, sample):
     return [lines[number - 1].strip() for number in find(sample)]
 
 
-def test_long_sleeps_finds_each_form_and_honours_a_reason():
+def test_long_sleeps_finds_each_form_and_honors_a_reason():
     assert caught(long_sleeps, SLEEPS) == [
         "time.sleep(0.2)",
         "time.sleep(1)",
@@ -279,7 +279,7 @@ if proc.send_signal(signal.SIGSTOP):
 """
 
 
-def test_sigstops_finds_each_form_and_honours_a_reason():
+def test_sigstops_finds_each_form_and_honors_a_reason():
     assert caught(sigstops, STOPS) == [
         "os.kill(pid, signal.SIGSTOP)",
         "os.kill(pid, sig.SIGSTOP)",

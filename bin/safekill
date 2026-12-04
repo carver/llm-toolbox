@@ -16,8 +16,8 @@ A job started from a wrapper shell (`bash -c "... job ..."`) matches twice: the
 shell's command line holds the pattern too. The --one listing marks the job
 "(started by PID)" and suggests anchoring the pattern with ^.
 
-Exit status: 0 signalled (and, with --wait, every signalled process exited),
-1 nothing matched, 2 --one found several (listed, none signalled) or a usage
+Exit status: 0 signaled (and, with --wait, every signaled process exited),
+1 nothing matched, 2 --one found several (listed, none signaled) or a usage
 error (unknown signal, bad pattern), 3 a signal failed or a process outlived
 --wait. See also waitone.
 """
@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="signal name or number (default %(default)s)",
     )
     parser.add_argument(
-        "-n", "--dry-run", action="store_true", help="show what would be signalled"
+        "-n", "--dry-run", action="store_true", help="show what would be signaled"
     )
     parser.add_argument(
         "-w",
@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0,
         metavar="SECONDS",
-        help="wait up to SECONDS in all for the signalled processes to exit; "
+        help="wait up to SECONDS in all for the signaled processes to exit; "
         "exit 3 if one doesn't",
     )
     return parser
@@ -112,7 +112,7 @@ def targets(args: argparse.Namespace) -> dict[int, str] | int:
 def signal_and_wait(found: dict[int, str], sig: signal.Signals, wait: float) -> int:
     """Signal each process, then wait up to `wait` seconds in all for them to exit."""
     status = 0
-    signalled = []
+    signaled = []
     for pid, cmdline in sorted(found.items()):
         try:
             os.kill(pid, sig)
@@ -120,11 +120,11 @@ def signal_and_wait(found: dict[int, str], sig: signal.Signals, wait: float) -> 
             print(f"safekill: {sig.name} to {pid} failed: {e}", file=sys.stderr)
             status = FAILED
             continue
-        signalled.append(pid)
+        signaled.append(pid)
         print(f"sent {sig.name} to {pid}  {cmdline}")
     if wait:
         deadline = time.monotonic() + wait
-        for pid in signalled:
+        for pid in signaled:
             if not wait_gone(pid, max(0.0, deadline - time.monotonic())):
                 print(f"safekill: {pid} still running after {wait}s", file=sys.stderr)
                 status = FAILED

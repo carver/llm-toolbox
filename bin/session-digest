@@ -481,7 +481,7 @@ def digest(
         nonlocal user_since_reply
         user_since_reply = True
         # A side agent's note the user forwards often names something the agent
-        # missed: labelled, so /upskill's readers take it for the correction it is.
+        # missed: labeled, so /upskill's readers take it for the correction it is.
         label, text = "USER", text.lstrip()
         if text.startswith(SIDE_NOTE):
             label, text = "USER (side-agent note)", text.removeprefix(SIDE_NOTE)

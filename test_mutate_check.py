@@ -487,8 +487,8 @@ NEXTEST_CRASHED = (
     "     SIGABRT [   0.036s] (2/2) calc tests::deep\n"
     "error: test run failed\n"
 )
-# The same Summary as nextest colours it under CARGO_TERM_COLOR=always.
-NEXTEST_CRASHED_IN_COLOUR = NEXTEST_CRASHED.replace(
+# The same Summary as nextest colors it under CARGO_TERM_COLOR=always.
+NEXTEST_CRASHED_IN_COLOR = NEXTEST_CRASHED.replace(
     "     Summary [   0.043s] 2 tests run",
     "     \x1b[31;1mSummary\x1b[0m [   0.043s] \x1b[1m2\x1b[0m tests run",
 )
@@ -632,10 +632,10 @@ def test_a_rust_test_run_that_passes_with_no_test_run_is_inconclusive(
     ("command", "output", "status"),
     [
         (NEXTEST, NEXTEST_CRASHED, 100),
-        (NEXTEST, NEXTEST_CRASHED_IN_COLOUR, 100),
+        (NEXTEST, NEXTEST_CRASHED_IN_COLOR, 100),
         (("cargo", "test", "-q"), LIBTEST_CRASHED, 101),
     ],
-    ids=["nextest", "nextest in colour", "libtest"],
+    ids=["nextest", "nextest in color", "libtest"],
 )
 def test_a_rust_test_that_fails_or_crashes_is_caught(
     repo: Path,

@@ -53,7 +53,7 @@ In order, it:
    take whole, and names `build-state fold
    --upstream UPSTREAM`, which folds them, and the trailer `Fold-check: keep`, which
    keeps a commit out; then it lands them as they
-   are. A judgement that fails says so in a line and the landing goes on;
+   are. A judgment that fails says so in a line and the landing goes on;
 4. checks the tip, HEAD, with the repo's agent-pre-commit hook, else nothing, and says
    so, unless HEAD's tree already has a pass of the check, as its bytes are now, on
    agent-commit-gate's record. The commits before HEAD get no check here: a landing
@@ -696,7 +696,7 @@ def warn_of_folds(upstream):
     try:
         folds = foldable.foldable(upstream)
     except (commitcheck.GitError, ValueError) as error:
-        # Only a warning: a judgement that fails, git's or a parse of its output,
+        # Only a warning: a judgment that fails, git's or a parse of its output,
         # never stops a landing.
         print(
             f"Couldn't judge which commits could fold, so not saying: {error}",

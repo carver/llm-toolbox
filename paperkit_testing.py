@@ -50,7 +50,7 @@ def demo(ledger: Ledger) -> None:
     ledger.table("demo-table", ["arm", "cartel"], [["same", f"{hits}/{len(opus)}"]], how="per arm")
 """
 
-# A source that draws demo-figure, one bar labelled bar-label, for make_project(figure=True). Drawing a
+# A source that draws demo-figure, one bar labeled bar-label, for make_project(figure=True). Drawing a
 # figure loads matplotlib, which takes most of a second, so only the tests of figures draw one.
 FIGURE_SOURCE = """from paperkit import Ledger, source
 

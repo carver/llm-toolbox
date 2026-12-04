@@ -59,7 +59,7 @@
                             uncommitted changes, merges after SHA, or SHA pushed
     build-state sweep TERM...
                             search the workspace for text the build may have made
-                            stale (a tool's name, phrases of its old behaviour), and
+                            stale (a tool's name, phrases of its old behavior), and
                             record the sweep: its terms and HEAD. finish warns of
                             each commit after the last one recorded (`build-state
                             sweep -h`)
@@ -156,7 +156,7 @@ finish also warns, without refusing, of each commit since the base that came aft
 the last recorded sweep, or of the build as a whole when it recorded none, naming
 `build-state sweep`; review-prompt warns the same, on stderr, before the review. Fix
 commits (fixup!, squash!, amend!) don't count: they fold into a commit that does. A
-build whose commits change no behaviour that any text describes needs no sweep, and
+build whose commits change no behavior that any text describes needs no sweep, and
 may ignore the warning.
 
 Environment:
@@ -197,9 +197,9 @@ FIXES = ("fixup! ", "squash! ", "amend! ")
 SWEEP_HELP = """\
 Search the workspace for text this build's change made stale, and record the sweep.
 
-Run it after a change to behaviour that any text may describe (a tool's options or
+Run it after a change to behavior that any text may describe (a tool's options or
 output, a server's routes, a library's API), with the tool's or feature's name and
-the key phrases of its old behaviour, one TERM each:
+the key phrases of its old behavior, one TERM each:
 
     build-state sweep build-state 'Nothing records a search'
 
@@ -1033,7 +1033,7 @@ class Unswept:
         if not self.commits:
             return None
         ignore = (
-            "A commit that changes no behaviour that any text describes needs no"
+            "A commit that changes no behavior that any text describes needs no"
             " sweep: ignore this for it."
         )
         if not self.recorded:

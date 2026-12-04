@@ -38,7 +38,7 @@ catch. A cargo test run that passes with no test run (a filter that matched none
 pytest run whose summary counts no test passed (all skipped), is inconclusive too.
 
 The cargo case covers nextest refusing a filter (exit 94) or finding no test to run
-(exit 4). A test ran when the output, colour codes aside, has libtest's `test result:`,
+(exit 4). A test ran when the output, color codes aside, has libtest's `test result:`,
 nextest's `Summary [...]` with a count of tests run other than 0, or cargo's `error:
 test failed, to rerun pass ...` (also `doctest`, `bench`), which it prints for a test
 binary that crashed or has no libtest harness. The command is a cargo test run when it
@@ -314,8 +314,8 @@ def run(command: list[str], timeout: float) -> tuple[int, str]:
     except subprocess.TimeoutExpired as e:
         stop_child(child, grace)
         raise TimedOut from e
-    # Without colour codes, which CARGO_TERM_COLOR=always or --color puts mid-line
-    text = COLOUR.sub("", output.decode(errors="replace"))
+    # Without color codes, which CARGO_TERM_COLOR=always or --color puts mid-line
+    text = COLOR.sub("", output.decode(errors="replace"))
     # Only on a line of its own: a test's report can quote either line, as pytest
     # does a failed assertion's message, and that run is judged. With heavy's line,
     # also at another status, as `make` gives, when no test summary says tests ran.
@@ -445,7 +445,7 @@ TESTS_RAN = re.compile(
 TESTS_PASSED = re.compile(
     r"^test result: \w+\. [1-9]\d* passed|^\s*Summary \[[^\]]*\]\s*[1-9]\d* tests? run"
 )
-COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
 # `cargo`, then any `+toolchain` or `-flag` words, then a subcommand that runs tests,
 # anywhere in the command, so also inside `sh -c '...'` or after `timeout 600`.
 CARGO_TEST_RUN = re.compile(r"(?<![\w-])cargo(\s+[-+]\S*)*\s+(test|t|nextest)(?![\w-])")

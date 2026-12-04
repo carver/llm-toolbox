@@ -2,7 +2,7 @@
 
 Every run goes through signal_guard_testing.py, which refuses a signal to any process this
 test didn't start: a mutant of lib/procmatch.py's `matches` that matches every process
-then fails the test instead of signalling every session on the machine (#17).
+then fails the test instead of signaling every session on the machine (#17).
 """
 
 import os

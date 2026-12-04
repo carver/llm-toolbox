@@ -77,7 +77,7 @@ def reply(line):
             return "direct: " + type(error).__name__
     if line == "selfserve":
         # A server of the agent's own on loopback, fetched as a tool would, with
-        # the proxy variables honoured (Codex's built-in MCP server).
+        # the proxy variables honored (Codex's built-in MCP server).
         import http.server, threading, urllib.request
         server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -111,7 +111,7 @@ def seen():
                    "hidden": open(os.environ["FAKE_HIDDEN"]).read() if "FAKE_HIDDEN" in os.environ else None}, f)
 
 QUESTIONS = {
-    "colour": {"question": "Which colour do you prefer?", "header": "Colour",
+    "color": {"question": "Which color do you prefer?", "header": "Color",
                "multiSelect": False,
                "options": [{"label": "Red", "description": "warm"},
                            {"label": "Blue", "description": "cool"}]},
@@ -120,9 +120,9 @@ QUESTIONS = {
                "options": [{"label": "Cat", "description": ""},
                            {"label": "Dog", "description": ""}]},
 }
-DIALOGS = {"dialog": ["colour"], "dialog2": ["colour", "animal"], "deaf": ["colour"],
-           "dialogm": ["colour"], "nochat": ["colour", "animal"],
-           "late": ["colour"], "late2": ["colour", "animal"], "latem": ["colour"]}
+DIALOGS = {"dialog": ["color"], "dialog2": ["color", "animal"], "deaf": ["color"],
+           "dialogm": ["color"], "nochat": ["color", "animal"],
+           "late": ["color"], "late2": ["color", "animal"], "latem": ["color"]}
 
 def draw(questions, chat=True, boxed=False):
     # boxed: the question in a box's left edge, with each option described, as
@@ -268,12 +268,12 @@ else:
         write({"type": "response_item", "payload": {
                    "type": "function_call", "name": "request_user_input_async",
                    "call_id": call_id, "arguments": json.dumps({"questions": [
-                       {"title": "Which colour do you prefer?",
+                       {"title": "Which color do you prefer?",
                         "options": ["Red", "Blue"]}]})}},
               {"type": "response_item", "payload": {
                    "type": "function_call_output", "call_id": call_id,
                    "output": '{"accepted":true}'}})
-        print("Which colour do you prefer?\n- Red\n- Blue", flush=True)
+        print("Which color do you prefer?\n- Red\n- Blue", flush=True)
         message("assistant", "I'll work on meanwhile.")
         if line == "asyncend":
             text = "Tell me when you've chosen."
@@ -746,9 +746,9 @@ def test_a_question_dialog_ends_the_turn_and_takes_the_next_one_as_its_answer(
     assert "done: answer Yes, both." in (out / "screen-02.txt").read_text()
     log = (out / "turns.md").read_text()
     turn1, turn2 = log.split("## Turn 2")[0], log.split("## Turn 2")[1]
-    assert "asks in a dialog" in turn1 and "Which colour do you prefer?" in turn1
+    assert "asks in a dialog" in turn1 and "Which color do you prefer?" in turn1
     assert "Answered in the question dialog" in turn2
-    assert "Which colour do you prefer?" in turn2.split("## Turn 3")[0]
+    assert "Which color do you prefer?" in turn2.split("## Turn 3")[0]
     assert json.loads((out / "run.json").read_text())["outcome"] == "done"
 
 
@@ -784,8 +784,8 @@ def test_a_condition_after_a_restart_is_judged_on_nothing_of_the_old_session(
 @pytest.mark.parametrize(
     ("kind", "count", "questions"),
     [
-        ("dialog2", 2, ["Which colour do you prefer?", "Which animal do you prefer?"]),
-        ("dialogm", 1, ["Which colour do you prefer?"]),
+        ("dialog2", 2, ["Which color do you prefer?", "Which animal do you prefer?"]),
+        ("dialogm", 1, ["Which color do you prefer?"]),
     ],
 )
 def test_a_dialog_of_several_or_multi_select_questions_is_left_for_the_chat(
@@ -828,7 +828,7 @@ def test_a_dialog_the_transcript_gets_late_is_read_from_the_screen_and_answered(
     log = (out / "turns.md").read_text()
     turn1, turn2 = log.split("## Turn 2")[0], log.split("## Turn 2")[1]
     assert "asks in a dialog" in turn1 and "read from the screen" in turn1
-    assert "Which colour do you prefer?" in turn1
+    assert "Which color do you prefer?" in turn1
     assert "Answered in the question dialog" in turn2
     assert json.loads((out / "run.json").read_text())["outcome"] == "done"
 
@@ -854,7 +854,7 @@ def test_a_dialog_of_several_or_multi_select_questions_the_transcript_gets_late_
     assert typed(records) == [kind, "Yes, both.", "after"]
     turn2 = (out / "turns.md").read_text().split("## Turn 2")[1].split("## Turn 3")[0]
     assert left in turn2
-    assert "Colour" in turn2
+    assert "Color" in turn2
     assert json.loads((out / "run.json").read_text())["outcome"] == "done"
 
 
@@ -882,12 +882,12 @@ def test_codex_async_question_ends_the_turn_and_takes_the_next_as_its_answer(
     turn1, rest = log.split("## Turn 2")
     turn2 = rest.split("## Turn 3")[0]
     assert "asks through request_user_input_async" in turn1
-    assert "Which colour do you prefer? (Red / Blue)" in turn1
+    assert "Which color do you prefer? (Red / Blue)" in turn1
     assert "Answered its request_user_input_async question" in turn2
     assert "Sent: Blue." in turn2
     # The human judged the question, not the last turn's notify message.
     (prompt,) = [p for p in human_prompts(env) if "<<<\nBlue.\n>>>" in p]
-    assert "Which colour do you prefer?" in prompt
+    assert "Which color do you prefer?" in prompt
     # Turn 3 went only once the answered turn ended, not on the earlier question.
     assert "<<<\ndone: answer Blue.\n>>>" in human_prompts(env)[-1]
     assert json.loads((out / "run.json").read_text())["outcome"] == "done"
@@ -899,7 +899,7 @@ def test_codex_async_question_in_a_turn_that_ended_reaches_the_human(tmp_path, e
     out = tmp_path / "out"
     drive(env, "run", path, "--harness", "codex", "--name", "jason71", "--out", out)
     (prompt,) = [p for p in human_prompts(env) if "<<<\nBlue.\n>>>" in p]
-    assert "Which colour do you prefer?" in prompt
+    assert "Which color do you prefer?" in prompt
     assert "Tell me when you've chosen." in prompt
     log = (out / "turns.md").read_text()
     assert "## Turn 1 (ended" in log
@@ -925,7 +925,7 @@ def test_codex_question_reaches_the_human_last_so_no_cut_drops_it(tmp_path, env)
     last = prompt.split("The agent's last message:\n<<<\n")[1].split("\n>>>")[0]
     assert last.startswith("Before I go on, one question.")
     assert "I'll work on meanwhile." in last
-    assert last.endswith("Which colour do you prefer? (Red / Blue)")
+    assert last.endswith("Which color do you prefer? (Red / Blue)")
 
 
 def test_a_turn_skipped_while_a_codex_question_runs_waits_for_its_turn_to_end(
@@ -1185,9 +1185,9 @@ def test_setup_runs_before_the_agent_with_its_own_environment(tmp_path, env):
         "#!/usr/bin/env python3\nimport json, os, sys\n"
         "s = json.load(open(sys.argv[1]))\n"
         "p = os.path.join(os.environ['HOME'], 'made-by-setup.txt')\n"
-        "open(p, 'w').write(s['flavour'] + ' ' + os.environ.get('SETUP_ONLY', '-'))\n"
+        "open(p, 'w').write(s['flavor'] + ' ' + os.environ.get('SETUP_ONLY', '-'))\n"
     )
-    path = scenario(tmp_path, turns=["hi"], flavour="mint")
+    path = scenario(tmp_path, turns=["hi"], flavor="mint")
     out = tmp_path / "out"
     drive(
         {**env, "SETUP_ONLY": "s-1"},

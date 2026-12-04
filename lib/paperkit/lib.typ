@@ -151,7 +151,7 @@
 #let todo(body) = [#metadata(none) <todo>#flag[[TODO: #body]]]
 
 // A table of the ledger's rows, styled by the template: the first column left-aligned, the rest
-// centred. Extra named arguments (align, columns) go to table().
+// centered. Extra named arguments (align, columns) go to table().
 #let data-table(key, ..args) = {
   let e = entry(key, "table")
   if e == none { missing(key) } else {

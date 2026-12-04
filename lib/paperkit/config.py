@@ -1,5 +1,5 @@
 """paper/paper.toml: which of the optional rules a build checks, and the names it writes. Every rule is off
-until its key is set; a key paperkit doesn't know is an error, so a misspelt rule can't go quietly unchecked.
+until its key is set; a key paperkit doesn't know is an error, so a misspelled rule can't go quietly unchecked.
 
     page_cap = 8                       # pages before References, the title block included
     abstract_words = [150, 250]        # the abstract's length, in words

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Mail the owner: a subject, with the body read from stdin.
+
+    echo "the kernel log is unreadable" | mail-owner "sandbox: kernel log unreadable"
+
+It sends through the email skill's send_email.py (~/.claude/skills/email/scripts/) to the
+address in `git config --global llm-toolbox.newsEmail`, and prints neither that address
+nor the sender's output. send_email.py reads PURELYMAIL_ADDRESS and PURELYMAIL_PASSWORD
+from the environment; a cron job that doesn't run under `bash -l` lacks them, so when
+either is unset, mail-owner runs the sender in a sh that sources $AGENT_SECRETS_FILE
+(default /etc/sandbox-secrets.sh) first. Set but empty, as agent-commit-gate sets it for
+commit checks, it means no credentials. Only a regular file is sourced.
+
+Exit status: 0 sent; 1 not sent, with one stderr line naming why (no recipient, no
+sender, no credentials, send failed (ERROR CLASS or exit N)); 2 usage error; 3 timed
+out after 120 seconds, when the mail may have gone anyway, so a caller that must not
+send twice shouldn't retry it.
+
+Environment:
+  PURELYMAIL_ADDRESS   the account send_email.py sends from
+  PURELYMAIL_PASSWORD  its password; when either is unset, the secrets file is sourced
+  AGENT_SECRETS_FILE   the file that exports both (default /etc/sandbox-secrets.sh);
+                       set but empty means no credentials
+  MAIL_OWNER_SENDER    a script run in send_email.py's place (`--to`, `--subject`,
+                       `--body-file`), for the tests
+  MAIL_OWNER_TIMEOUT   seconds before a send counts as timed out, for the tests
+                       (default 120)
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RECIPIENT_KEY = "llm-toolbox.newsEmail"
+SEND_EMAIL = Path.home() / ".claude" / "skills" / "email" / "scripts" / "send_email.py"
+SECRETS_DEFAULT = "/etc/sandbox-secrets.sh"
+CREDENTIALS = ("PURELYMAIL_ADDRESS", "PURELYMAIL_PASSWORD")
+TIMEOUT = 120
+SENT, NOT_SENT, USAGE, TIMED_OUT = 0, 1, 2, 3
+# Sources the secrets file ($1), then becomes the sender. sh, not bash: bash would also
+# source BASH_ENV. exec, so a timeout's kill reaches the sender itself.
+SOURCE_THEN_RUN = '. "$1"; shift; exec "$@"'
+
+
+def recipient() -> str | None:
+    try:
+        found = subprocess.run(
+            ["git", "config", "--global", "--get", RECIPIENT_KEY],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return found.stdout.strip() or None
+
+
+def sender() -> Path:
+    return Path(os.environ.get("MAIL_OWNER_SENDER") or SEND_EMAIL)
+
+
+def secrets_file() -> Path | None:
+    """The file to source for credentials the environment lacks, None when there are
+    none to find."""
+    if all(os.environ.get(name) for name in CREDENTIALS):
+        return None
+    setting = os.environ.get("AGENT_SECRETS_FILE", SECRETS_DEFAULT)
+    if not setting or not Path(setting).is_file():
+        return None
+    return Path(setting)
+
+
+def failure(stderr: str, code: int) -> str:
+    """Why a send failed, from its stderr: the error's class, never its text."""
+    if "not set" in stderr and "PURELYMAIL" in stderr:
+        return "no credentials"
+    for line in reversed(stderr.splitlines()):
+        found = re.match(
+            r"([A-Za-z_][\w.]*(?:Error|Exception|Refused|Disconnected))\b", line
+        )
+        if found:
+            return f"send failed ({found[1].rsplit('.', 1)[-1]})"
+    return f"send failed (exit {code})"
+
+
+def send(subject: str, body: str) -> int:
+    to, script = recipient(), sender()
+    if to is None:
+        return not_sent("no recipient")
+    if not script.is_file():
+        return not_sent("no sender")
+    timeout = float(os.environ.get("MAIL_OWNER_TIMEOUT", TIMEOUT))
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as text:
+        text.write(body)
+        text.flush()
+        argv = [
+            sys.executable,
+            str(script),
+            "--to",
+            to,
+            "--subject",
+            subject,
+            "--body-file",
+            text.name,
+        ]
+        secrets = secrets_file()
+        if secrets is not None:
+            argv = ["/bin/sh", "-c", SOURCE_THEN_RUN, "sh", str(secrets), *argv]
+        try:
+            done = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            print(
+                f"mail-owner: timed out after {timeout:g}s: the mail may have gone",
+                file=sys.stderr,
+            )
+            return TIMED_OUT
+    return (
+        SENT
+        if done.returncode == 0
+        else not_sent(failure(done.stderr, done.returncode))
+    )
+
+
+def not_sent(why: str) -> int:
+    print(f"mail-owner: not sent: {why}", file=sys.stderr)
+    return NOT_SENT
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("subject")
+    args = parser.parse_args()
+    return send(args.subject, sys.stdin.read())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -947,6 +947,17 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `install.py` registers `perf-promises --session-start` as a SessionStart hook,
   which shows those lines to the owner and the agent. `$PERF_PROMISES_GLOBAL`
   stands in for llm-toolbox's file in the tests.
+- **mail-owner**: `mail-owner SUBJECT`, the body on stdin, mails the owner
+  through the email skill's `send_email.py`, to the address in
+  `git config --global llm-toolbox.newsEmail`, and prints neither. When the
+  environment lacks `$PURELYMAIL_ADDRESS` or `$PURELYMAIL_PASSWORD`, as a cron
+  job's does, it sources `$AGENT_SECRETS_FILE` (default
+  `/etc/sandbox-secrets.sh`) for the sender; set but empty, as commit checks
+  set it, means no credentials. Exits 0 sent, 1 not sent (naming why on
+  stderr), 3 timed out, when the mail may have gone, so a caller that mustn't
+  send twice shouldn't retry. For the tests, `$MAIL_OWNER_SENDER` stands in
+  for the sender and `$MAIL_OWNER_TIMEOUT` for the 120 s timeout.
+  sandbox-setup's `sandbox-snapshot keep-logs` uses it.
 - **machine-speed**: tells the owner when the host runs the machine extra slow.
   `machine-speed probe`, which `install.py`'s cron job runs every 5 minutes in
   the sandbox, takes heavy's speed probe on vCPU 0 (judged against probes there

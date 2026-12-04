@@ -60,8 +60,9 @@ updates them only with `--update`. It also installs a weekly cron job (Mondays
 in `git config --global llm-toolbox.newsEmail` (without one, there's no job); read that,
 then run `python3 install.py --update`. In the sandbox it also installs a cron
 job that runs `machine-speed probe` every 5 minutes, which emails when the host
-throttles the CPU, and sets Claude Code's status line to `machine-speed line`
-when none is set. An update replaces a skill whose
+throttles the CPU, and sets Claude Code's status line to `status-line` when
+none is set, or when it is the `machine-speed line` it set before. An update
+replaces a skill whose
 upstream changed, along with any hand edits to it, so keep those edits as
 patches in `skill-patches/` (see `skill-patch`): `install.py` puts each one
 back on after installing or updating, and reports one that no longer fits.
@@ -956,8 +957,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   failed ones included, since a send that fails may have delivered. It
   mails through the email skill's `send_email.py` to the address in
   `git config --global llm-toolbox.newsEmail`, prints neither, and logs a
-  failure by its error's class. `machine-speed line` is Claude Code's status
-  line, which `install.py` sets in the sandbox when none is set: `cpu 0.9x`,
+  failure by its error's class. `machine-speed line` is the status line's
+  speed segment (`status-line`, below): `cpu 0.9x`,
   `cpu 0.4x slow` under 0.5x, the median of the cron job's last three probes of
   known speed from the last 15 minutes, `cpu ?` with none, and
   `(mail failed)` while a mail it owes has failed. It keeps each load's usual
@@ -973,6 +974,12 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$MACHINE_SPEED_SENDER` stands in for the sender and `$MACHINE_SPEED_NOW` for
   the clock; `$PERF_PROMISES_DIR`, `$HEAVY_SPEED_PROBE`, `$HEAVY_STAT` and
   `$HEAVY_DIR` are heavy's.
+- **status-line**: Claude Code's status line, which `install.py` sets in the
+  sandbox: the session's context size, then `machine-speed line`, as
+  `ctx 312k · cpu 0.9x`. The size is the last call's input, cache included
+  (`context_window.total_input_tokens` in the JSON Claude Code passes on
+  stdin), which is what auto-compaction acts on; `ctx ?` when it can't be read,
+  and `cpu ?` when machine-speed fails. It always prints one line and exits 0.
 
 - **build-state**: `/build`'s bookkeeping. `start` records the base commit
   (HEAD, or `--base REV`) and the repo's fingerprint (every other ref but the

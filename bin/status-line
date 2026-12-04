@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Claude Code's status line: the session's context size, then the machine's speed.
+
+    status-line           reads Claude Code's status-line JSON on stdin
+
+Prints one line, such as `ctx 312k · cpu 0.9x`. The owner (2026-12-03): "It would
+be nice to always show the session length in the status below."
+
+`ctx` is the size of the last call's input, input plus cache writes and reads
+(`context_window.total_input_tokens` in the JSON; 0 before the first call), which
+is what auto-compaction acts on: `ctx 999`, `ctx 312k`, `ctx 1.2M`, and `ctx ?`
+when the JSON or the field can't be read. `cpu` is `machine-speed line`, run from
+the folder that holds this file once symlinks are resolved, and `cpu ?` when it
+fails or takes more than 5 s.
+
+It always prints one line and exits 0, since Claude Code blanks the bar on a
+non-zero exit or no output. `install.py` sets it as the status line in the sandbox.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SPEED_TIMEOUT = 5  # seconds machine-speed's line may take
+
+
+def context_size(text):
+    try:
+        tokens = json.loads(text)["context_window"]["total_input_tokens"]
+    except (ValueError, TypeError, KeyError):
+        return "ctx ?"
+    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0:
+        return "ctx ?"
+    if tokens < 1000:
+        return f"ctx {tokens}"
+    thousands = (tokens + 500) // 1000  # half up, as round() is not
+    if thousands < 1000:
+        return f"ctx {thousands}k"
+    tenths = (tokens + 50_000) // 100_000
+    return f"ctx {tenths // 10}.{tenths % 10}M"
+
+
+def machine_speed():
+    tool = Path(__file__).resolve().parent / "machine-speed"
+    try:
+        done = subprocess.run(
+            [str(tool), "line"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=SPEED_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "cpu ?"
+    shown = done.stdout.strip()
+    return shown if done.returncode == 0 and shown else "cpu ?"
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    try:
+        text = "" if sys.stdin.isatty() else sys.stdin.read()
+    except (OSError, ValueError):
+        text = ""
+    print(f"{context_size(text)} · {machine_speed()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

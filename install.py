@@ -26,7 +26,8 @@ bin/skills-news, which emails what changed upstream, so you know when an
 --update is worth running. In the sbx sandbox (SANDBOX_VM_ID set, or
 /etc/sandbox-secrets.sh there) it also installs a cron job that runs
 `machine-speed probe` every 5 minutes, which emails when the host throttles the
-CPU, and sets Claude Code's statusLine to `machine-speed line` when none is set.
+CPU, and sets Claude Code's statusLine to `status-line` (context size and the
+machine's speed) when none is set, or when it is the `machine-speed line` set before.
 
     python3 install.py [--update]
 """
@@ -172,8 +173,11 @@ NEWS_EMAIL_KEY = "llm-toolbox.newsEmail"
 # Its presence, or SANDBOX_VM_ID, marks the sbx sandbox, where the machine-speed
 # probe runs; the owner's host gets neither it nor its status line.
 SANDBOX_SECRETS = Path("/etc/sandbox-secrets.sh")
-# Claude Code's status line: the machine's speed (bin/machine-speed).
-STATUS_LINE_TOOL = "machine-speed"
+# Claude Code's status line: the session's context size and the machine's speed
+# (bin/status-line). OLD_STATUS_LINE_TOOL's line, which install.py set before,
+# is replaced by it.
+STATUS_LINE_TOOL = "status-line"
+OLD_STATUS_LINE_TOOL = "machine-speed"
 STATUS_LINE_REFRESH = 60
 
 
@@ -202,30 +206,36 @@ def cron_lines(address: str | None, sandbox: bool) -> list[str]:
 
 
 def set_status_line() -> int:
-    """In the sandbox, set Claude Code's statusLine to machine-speed's line when
-    none is set; one already set is left, with how to add the segment. Returns 1
-    when the settings file cannot be read as JSON."""
+    """In the sandbox, set Claude Code's statusLine to status-line when none is
+    set, or when it is the machine-speed line install.py set before; any other
+    is left, with how to add the segments. Returns 1 when the settings file
+    cannot be read as JSON."""
     if not in_sandbox():
         return 0
     settings = load_settings("status line not set")
     if settings is None:
         return 1
-    command = f"{BIN_DST / STATUS_LINE_TOOL} line"
+    command = str(BIN_DST / STATUS_LINE_TOOL)
+    old = f"{BIN_DST / OLD_STATUS_LINE_TOOL} line"
+    existing = settings.get("statusLine")
     if "statusLine" in settings:
-        existing = settings["statusLine"]
-        if not isinstance(existing, dict) or existing.get("command") != command:
+        ours = isinstance(existing, dict) and existing.get("command") in (command, old)
+        if not ours:
             say(
-                "statusLine is set already -- left alone; to show the machine's speed,"
-                f" have its command print the output of `{STATUS_LINE_TOOL} line` too"
+                "statusLine is set already -- left alone; to show the context size"
+                " and the machine's speed, have its command print the output of"
+                f" `{STATUS_LINE_TOOL}` too, with Claude Code's JSON on its stdin"
             )
-        return 0
-    settings["statusLine"] = {
+            return 0
+        if existing.get("command") == command:
+            return 0
+    settings["statusLine"] = (existing or {}) | {
         "type": "command",
         "command": command,
         "refreshInterval": STATUS_LINE_REFRESH,
     }
     save_settings(settings)
-    say(f"set statusLine to `{command}`, the machine's speed")
+    say(f"set statusLine to `{command}`, the context size and the machine's speed")
     return 0
 
 

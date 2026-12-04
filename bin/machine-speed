@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tell the owner when the host runs this machine extra slow: a probe cron runs every
-5 minutes, which mails when the machine stays slow, and a status line for Claude Code.
+5 minutes, which mails when the machine stays slow, and the speed segment of Claude
+Code's status line (status-line).
 
     machine-speed probe   probe the machine's speed once, log it, mail if it's due
-    machine-speed line    the status line: `cpu 0.9x`, `cpu 0.4x slow`, `cpu ?`
+    machine-speed line    the speed segment: `cpu 0.9x`, `cpu 0.4x slow`, `cpu ?`
     machine-speed reset   take the machine's speed from now on as its usual speed
 
 The host can throttle this VM's CPU, for power, heat or another VM, and nothing in
@@ -68,12 +69,13 @@ as wherever cron runs no `probe`: it reads `probe`'s state, not the speed file, 
 heavy's probes, which come in bursts on other vCPUs, don't move it. It runs no probe
 and no git but the one call that finds the state, reads its stdin (Claude Code's
 session JSON) and ignores it, prints one line, and exits 0 whatever goes wrong, since
-Claude Code blanks the bar on a non-zero exit or no output. install.py sets it as Claude
-Code's statusLine, refreshed every 60 s, when none is set.
+Claude Code blanks the bar on a non-zero exit or no output. `status-line`, which
+install.py sets as Claude Code's statusLine, refreshed every 60 s, prints it after the
+session's context size.
 
 `install.py` installs the cron line (`*/5`, its log `~/.cache/machine-speed/cron.log`)
-in the sandbox only (SANDBOX_VM_ID set, or /etc/sandbox-secrets.sh there), and the
-status line there too. Known limits:
+in the sandbox only (SANDBOX_VM_ID set, or /etc/sandbox-secrets.sh there), and
+`status-line` as the status line there too. Known limits:
   - A slowdown between 0.25x and 0.5x starts no spell and its probes count, so one
     that lasts becomes the usual speed.
   - A slowdown past 4x that is here to stay reads as slow until `reset`.

@@ -418,6 +418,13 @@ The builder's and the brief review's choices:
 - Where cron runs no `probe`, as on the host or after a sandbox recreate until install.py runs, the line is `cpu ?`, where heavy's probes fed it before. `-h` says so.
 - `slow` under 0.5x, the rounding down to a tenth and `(mail failed)` stay.
 
+### The status line leads with the context size (2026-12-03)
+
+The owner, raising the auto-compact window back to about 1M (set to 900k, to leave the compaction call room): "It would be nice to always show the session length in the status below." They chose:
+
+- Length is the context size, the last call's input with cache reads and writes (`context_window.total_input_tokens`), which is what auto-compaction acts on; not wall-clock time, and no share of the window, since the window in the JSON may be the model's and not the `autoCompactWindow` setting.
+- A tool of its own, `status-line`, which prints `ctx 312k` and then runs `machine-speed line`, so machine-speed keeps one job. `install.py` replaces the `machine-speed line` statusLine it set before, and leaves any other.
+
 ## pipefail-lint
 
 ### tree-sitter-bash, repaired where it runs lines together (2026-11-09)

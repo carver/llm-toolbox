@@ -590,12 +590,26 @@ def test_the_status_line_is_set_when_none_is(settings, monkeypatch, capsys):
     assert data["model"] == "opus"
     assert data["statusLine"] == {
         "type": "command",
-        "command": f"{install.BIN_DST / 'machine-speed'} line",
+        "command": str(install.BIN_DST / "status-line"),
         "refreshInterval": 60,
     }
     assert "statusLine" in capsys.readouterr().out
     assert install.set_status_line() == 0
     assert capsys.readouterr().out == ""
+
+
+def test_the_status_line_install_py_set_before_is_replaced(settings, monkeypatch):
+    monkeypatch.setenv("SANDBOX_VM_ID", "box")
+    settings.parent.mkdir(parents=True)
+    old = {
+        "type": "command",
+        "command": f"{install.BIN_DST / 'machine-speed'} line",
+        "refreshInterval": 60,
+    }
+    settings.write_text(json.dumps({"statusLine": old}))
+    assert install.set_status_line() == 0
+    line = json.loads(settings.read_text())["statusLine"]
+    assert line == old | {"command": str(install.BIN_DST / "status-line")}
 
 
 def test_a_status_line_of_its_own_is_left_with_a_hint(settings, monkeypatch, capsys):
@@ -605,7 +619,7 @@ def test_a_status_line_of_its_own_is_left_with_a_hint(settings, monkeypatch, cap
     settings.write_text(json.dumps({"statusLine": existing}))
     assert install.set_status_line() == 0
     assert json.loads(settings.read_text())["statusLine"] == existing
-    assert "machine-speed line" in capsys.readouterr().out
+    assert "status-line" in capsys.readouterr().out
 
 
 def test_off_the_sandbox_no_status_line_is_set(settings, monkeypatch, tmp_path):

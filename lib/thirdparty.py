@@ -9,9 +9,11 @@ skips as leading garbage.
 
 import difflib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -81,6 +83,49 @@ def tree_hash(clone: Path, folder: Path) -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+@contextmanager
+def tree_at(clone: Path, tree: str, since: str | None = None) -> Iterator[Path | None]:
+    """A temp folder holding git tree `tree` from the clone's history, None when
+    the history holds no such tree. A shallow clone is deepened in a temp copy,
+    leaving the clone as it was for skills-news, which shares it: first to the
+    commits since `since` (the lock's updatedAt), then to the whole history. The
+    first step fails when no commit is that recent, and only the second must work.
+    Raises tarfile.FilterError for a tree that won't unpack safely, such as one
+    holding a link that points outside it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "clone"
+        shutil.copytree(clone / ".git", copy / ".git", symlinks=True)
+
+        def git(
+            *args: str, check: bool = False, text: bool = True
+        ) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-C", str(copy), *args],
+                capture_output=True,
+                check=check,
+                text=text,
+            )
+
+        def present() -> bool:
+            return git("cat-file", "-e", f"{tree}^{{tree}}").returncode == 0
+
+        deepen = [f"--shallow-since={since}"] if since else []
+        for step in [*deepen, "--unshallow"]:
+            shallow = git("rev-parse", "--is-shallow-repository").stdout.strip()
+            if present() or shallow != "true":
+                break
+            git("fetch", "-q", step, "origin", "HEAD", check=step == "--unshallow")
+        if not present():
+            yield None
+            return
+        out = Path(tmp) / "tree"
+        out.mkdir()
+        archive = git("archive", "--format=tar", tree, text=False, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(out, filter="data")
+        yield out
 
 
 def _files(root: Path) -> dict[str, Path]:

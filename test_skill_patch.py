@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -60,12 +61,127 @@ def test_save_removes_the_patch_once_the_skill_matches_upstream(world, capsys):
     assert not (tp.PATCHES / "pr.patch").exists()
 
 
-def test_save_refuses_when_upstream_moved_since_install(world, capsys):
-    _, up = world
-    (up / "SKILL.md").write_text("upstream moved\n")
-    commit(up.parent.parent)
+@pytest.fixture
+def moved(tmp_path, monkeypatch):
+    """pr installed from a commit that the cache's shallow clone no longer holds."""
+    installed, _ = isolate(monkeypatch, tmp_path)
+    upstream = tmp_path / "upstream"
+    make_skill(upstream, "skills/pr", body="old line\n")
+    commit(upstream)
+    installed_tree = tp.tree_hash(upstream, upstream / "skills/pr")
+    shutil.copytree(upstream / "skills/pr", installed / "pr")
+    (upstream / "skills/pr/SKILL.md").write_text("new upstream line\n")
+    commit(upstream)
+    clone = tmp_path / "cache" / "a--s"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", f"file://{upstream}", str(clone)],
+        check=True,
+        env=without_repo_vars(os.environ),
+    )
+    lock = {
+        "pr": {"skillFolderHash": installed_tree, "updatedAt": "2020-01-01T00:00:00Z"}
+    }
+    tp.LOCK.write_text(json.dumps({"skills": lock}))
+    monkeypatch.setattr(tp, "third_party_skills", lambda: {"a/s": ["pr"]})
+    monkeypatch.setattr(tp, "fetch", lambda source, cache: clone)
+    return installed / "pr", upstream, clone
+
+
+def test_save_diffs_against_the_version_installed_after_upstream_moved(moved):
+    skill, _, _ = moved
+    (skill / "SKILL.md").write_text((skill / "SKILL.md").read_text() + "mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 0
+    text = (tp.PATCHES / "pr.patch").read_text()
+    assert "+mine" in text
+    assert "upstream line" not in text and "-old line" not in text
+
+
+def test_save_reads_the_whole_history_when_nothing_landed_since_the_install(moved):
+    skill, _, _ = moved
+    lock = json.loads(tp.LOCK.read_text())
+    lock["skills"]["pr"]["updatedAt"] = "2099-01-01T00:00:00Z"
+    tp.LOCK.write_text(json.dumps(lock))
+    (skill / "SKILL.md").write_text((skill / "SKILL.md").read_text() + "mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 0
+    assert "-old line" not in (tp.PATCHES / "pr.patch").read_text()
+
+
+def test_save_finds_the_installed_version_of_a_skill_gone_upstream(moved):
+    skill, upstream, clone = moved
+    shutil.rmtree(upstream / "skills/pr")
+    make_skill(upstream, "skills/other")
+    commit(upstream)
+    git(clone, "fetch", "-q", "--depth", "1", "origin", "HEAD")
+    git(clone, "reset", "-q", "--hard", "FETCH_HEAD")
+    (skill / "SKILL.md").write_text((skill / "SKILL.md").read_text() + "mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 0
+    assert "+mine" in (tp.PATCHES / "pr.patch").read_text()
+
+
+def test_save_leaves_the_shared_cache_clone_shallow(moved):
+    skill, _, clone = moved
+    (skill / "SKILL.md").write_text("mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 0
+    assert git(clone, "rev-parse", "--is-shallow-repository").strip() == "true"
+    assert git(clone, "rev-list", "--count", "HEAD").strip() == "1"
+
+
+def test_save_names_the_one_skill_update_when_the_installed_version_is_gone(
+    moved, capsys
+):
+    skill, _, _ = moved
+    lost = json.loads(tp.LOCK.read_text())
+    lost["skills"]["pr"]["skillFolderHash"] = "1" * 40  # history rewritten
+    tp.LOCK.write_text(json.dumps(lost))
+    (skill / "SKILL.md").write_text("mine\n")
     assert sp.main(["save", "pr", "--why", "w"]) == 1
-    assert "--update" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "npx -y skills update -g -y pr" in err and "install.py" not in err
+    assert not (tp.PATCHES / "pr.patch").exists()
+
+
+def test_save_refuses_a_skill_missing_from_the_lock_before_fetching(
+    world, monkeypatch, capsys
+):
+    skill, _ = world
+    tp.LOCK.write_text(json.dumps({"skills": {}}))
+    fetched = []
+    monkeypatch.setattr(tp, "fetch", lambda source, cache: fetched.append(source))
+    (skill / "SKILL.md").write_text("mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 1
+    err = capsys.readouterr().err
+    assert "isn't in" in err and "install.py" in err and err.count("\n") == 1
+    assert fetched == [] and not (tp.PATCHES / "pr.patch").exists()
+
+
+def test_save_refuses_an_installed_version_whose_link_escapes_its_folder(moved, capsys):
+    skill, upstream, clone = moved
+    (upstream / "skills/pr/escape").symlink_to("../../../outside")
+    commit(upstream)
+    lock = json.loads(tp.LOCK.read_text())
+    lock["skills"]["pr"]["skillFolderHash"] = tp.tree_hash(
+        upstream, upstream / "skills/pr"
+    )
+    tp.LOCK.write_text(json.dumps(lock))
+    (upstream / "skills/pr/escape").unlink()
+    commit(upstream)
+    git(clone, "fetch", "-q", "--depth", "1", "origin", "HEAD")
+    git(clone, "reset", "-q", "--hard", "FETCH_HEAD")
+    (skill / "SKILL.md").write_text("mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 1
+    err = capsys.readouterr().err
+    assert "escape" in err and "npx -y skills update -g -y pr" in err
+    assert err.count("\n") == 1 and not (tp.PATCHES / "pr.patch").exists()
+
+
+def test_save_prints_gits_own_message_when_git_fails(moved, capsys):
+    skill, _, clone = moved
+    git(clone, "remote", "set-url", "origin", f"file://{clone.parent}/gone")
+    (skill / "SKILL.md").write_text("mine\n")
+    assert sp.main(["save", "pr", "--why", "w"]) == 1
+    err = capsys.readouterr().err
+    assert "gone" in err and "npx -y skills update -g -y pr" in err
+    assert err.count("\n") == 1
 
 
 def test_save_refuses_a_skill_not_in_the_list(world, capsys):

@@ -1084,7 +1084,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   llm-toolbox worktree, headed by its Why; commit it there and land it with
   `wt-ship`. Without `-C` it writes into the main tree. A later
   edit with its own `--why` adds a layer and keeps the earlier reasons
-  (`skill-patch -h`).
+  (`skill-patch -h`). When upstream changed the skill after it was installed,
+  `save` diffs against the version installed, read from the source's git history.
   `skill-patch apply` puts the patches back on; `install.py` runs it. When an
   upstream change makes a patch no longer fit, redo the edit on the new
   version and save again.

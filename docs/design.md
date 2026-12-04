@@ -1676,6 +1676,32 @@ wt-ship. Without -C, save writes into the main tree as before, for the owner.
 - THIRD_PARTY_SKILLS is still read from the tool's own install.py, the list the
   installed skills came from.
 
+### skill-patch save reads the installed version from upstream history (2026-12-04)
+
+On 2026-12-02 save refused three skills (domain-modeling, setup-matt-pocock-skills,
+to-tickets) whose upstream had moved since install, and told the agent to run
+`install.py --update`, which updates every third-party skill. The agent asked the
+owner about a global update and left the edits unpatched, to be lost at the next
+update.
+
+- The skills lock has no revision field, but `skillFolderHash` is the git tree id of
+  the skill's folder (skills 1.10.0's getSkillFolderHashFromTree; the same value
+  `thirdparty.tree_hash` computes). When upstream's folder no longer matches it, save
+  reads that tree from history and diffs against it, so the installed skill stays as
+  it is and nothing is updated. A skill since removed upstream is found the same way.
+- The skills-news cache clone is shallow (depth 1) and the weekly skills-news cron
+  fetches and resets it with no lock. save deepens a temp copy of its `.git`, never
+  the clone itself: first `--shallow-since=<the lock's updatedAt>`, which fails when
+  no commit is that recent and is then skipped, then `--unshallow`. The four sources'
+  shallow clones are 1 to 5 MB.
+- When the whole history lacks the tree (rewritten), save refuses and names the
+  one-skill route, `npx -y skills update -g -y NAME` (checked live 2026-12-03 to
+  update NAME alone), then redo the edit and save; never `install.py --update`.
+- An `--update` flag that updated the one skill and carried the edit over with a
+  three-way merge was the fallback design, dropped once the lock's hash proved to be a
+  tree id: it changes the installed skill and needs npx, where reading history needs
+  neither.
+
 ## subagent-wait-gate
 
 ### A subagent blocks on its job; a SubagentStop hook refuses a stop to wait (2026-11-13)

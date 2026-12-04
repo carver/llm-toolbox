@@ -13,6 +13,13 @@ its reason joins the earlier ones, which save prints. --replace-why drops the
 earlier reasons instead, for an edit that supersedes them. Saving without
 --why keeps every reason. A skill back to its upstream state loses its patch.
 
+When upstream has changed the skill since it was installed, save reads the
+version installed from the source's git history: the skills lock records its
+git tree, which save fetches into a temp copy of the skills-news cache clone,
+leaving the clone as it was. When the history no longer holds that tree (it
+was rewritten), save refuses: update that one skill with `npx -y skills
+update -g -y NAME`, redo the edit, then save.
+
 -C WORKTREE writes the patch into that llm-toolbox worktree instead of the
 main tree, to commit there and land with wt-ship. It refuses a folder of any
 other repo, and a worktree whose base is behind a landed change to the same
@@ -37,7 +44,11 @@ Examples:
 
 import argparse
 import json
+import subprocess
 import sys
+import tarfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
@@ -56,20 +67,32 @@ def source_of(name: str) -> str:
     raise PatchError(f"{name} isn't in install.py's THIRD_PARTY_SKILLS")
 
 
-def installed_from(name: str) -> Path:
-    """The upstream folder at the version installed, from the skills-news cache."""
-    clone = tp.fetch(source_of(name), tp.CACHE)
-    folder = tp.upstream_skills(clone).get(name)
-    if folder is None:
-        raise PatchError(f"{name} is no longer in its source")
+@contextmanager
+def installed_from(name: str) -> Iterator[Path]:
+    """The upstream folder at the version installed, from the skills-news cache,
+    or from its history when upstream has moved on since."""
+    source = source_of(name)
     lock = json.loads(tp.LOCK.read_text())["skills"] if tp.LOCK.is_file() else {}
-    recorded = lock.get(name, {}).get("skillFolderHash")
-    if recorded != tp.tree_hash(clone, folder):
+    entry = lock.get(name, {})
+    recorded = entry.get("skillFolderHash")
+    if not recorded:
         raise PatchError(
-            f"{name} changed upstream since it was installed, so its old version isn't "
-            "at hand: run install.py --update, redo the edit, then save"
+            f"{name} isn't in {tp.LOCK}, so the version installed is unknown: move "
+            f"{tp.INSTALLED / name} aside, run install.py to reinstall it, redo the "
+            "edit, then save"
         )
-    return folder
+    clone = tp.fetch(source, tp.CACHE)
+    folder = tp.upstream_skills(clone).get(name)
+    if folder is not None and recorded == tp.tree_hash(clone, folder):
+        yield folder
+        return
+    with tp.tree_at(clone, recorded, entry.get("updatedAt")) as old:
+        if old is None:
+            raise PatchError(
+                f"{name}'s installed version isn't in {source}'s history any more: "
+                f"run npx -y skills update -g -y {name}, redo the edit, then save"
+            )
+        yield old
 
 
 def worktrees(directory: Path) -> list[Path]:
@@ -150,7 +173,8 @@ def save(
     installed = tp.INSTALLED / name
     if not installed.is_dir():
         raise PatchError(f"{name} isn't installed in {tp.INSTALLED}")
-    _, patch = tp.diff(installed_from(name), installed)
+    with installed_from(name) as upstream:
+        _, patch = tp.diff(upstream, installed)
     existing = tp.patch_file(name, patches)
     if not patch:
         if existing:
@@ -237,6 +261,21 @@ def main(argv: list[str] | None = None) -> int:
     except PatchError as e:
         print(f"skill-patch: {e}", file=sys.stderr)
         return 1
+    except (subprocess.CalledProcessError, tarfile.FilterError) as e:
+        # Only save reaches git and tar, while it reads the version installed.
+        print(f"skill-patch: {failure(e, args.name)}", file=sys.stderr)
+        return 1
+
+
+def failure(e: subprocess.CalledProcessError | tarfile.FilterError, name: str) -> str:
+    """One line saying what failed while save read the version installed, and what to do."""
+    update = f"update that one skill with npx -y skills update -g -y {name}, redo the edit, then save"
+    if isinstance(e, tarfile.FilterError):
+        return f"{name}'s installed version won't unpack safely ({e}): {update}"
+    err = e.stderr.decode() if isinstance(e.stderr, bytes) else e.stderr or ""
+    said = " ".join(err.split())
+    cmd = " ".join(map(str, e.cmd))
+    return f"{cmd} failed{f': {said}' if said else ''}: check the network and retry, or {update}"
 
 
 if __name__ == "__main__":

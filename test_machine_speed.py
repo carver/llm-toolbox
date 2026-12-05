@@ -486,7 +486,15 @@ def opened(pid, path):
         fds = list(Path(f"/proc/{pid}/fd").iterdir())
     except OSError:
         return False
-    return any(fd.is_symlink() and os.readlink(fd) == str(path) for fd in fds)
+    return any(fd_target(fd) == str(path) for fd in fds)
+
+
+def fd_target(fd):
+    """Where fd points, or None once it has closed since it was listed."""
+    try:
+        return os.readlink(fd)
+    except OSError:
+        return None
 
 
 def test_an_unknown_command_is_a_usage_error():

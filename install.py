@@ -154,7 +154,12 @@ SETTINGS_VALUES = [
 # Other authors' skills, by GitHub source. Installed into ~/.agents/skills with a
 # link from ~/.claude/skills, the layout `npx skills add -g` gives Claude Code and Codex.
 THIRD_PARTY_SKILLS = {
-    "DannyMac180/skills": ["be-ambitious"],
+    "DannyMac180/skills": [
+        "be-ambitious",
+        "be-delusional",
+        "be-superintelligent",
+        "move-37",
+    ],
     "humanlayer/skills": ["show-me"],
     "mattpocock/skills": [
         "code-review",

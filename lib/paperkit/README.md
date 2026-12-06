@@ -144,7 +144,10 @@ final_name = "paper"                        # --final writes paper/<final_name>.
 max_pdf_mb = 25                             # the PDF's size cap
 cell = ["model", "prompt_hash"]             # the fields one cell's rows share
 figure_font = "Old Standard TT"             # the figures' font (put its files in paper/fonts/)
+project_env = false                         # build outside the project's uv environment (below)
 ```
+
+`project_env = false` is for a project whose own environment is heavy, such as one that depends on torch: `uv run` syncs the project's environment before anything runs, `-h` included, and `-q` hides it, so a first build on a fresh machine looks hung while it downloads gigabytes. With the key, both launchers run `uv run --no-project`, with paperkit's dependencies alone on a Python 3.11 or later, and a data source can then import only the project's own modules that need nothing installed. The launchers read the key before paperkit starts, so write it on a line of its own, as above.
 
 A key paperkit doesn't know is an error, so a misspelled rule can't go quietly unchecked.
 

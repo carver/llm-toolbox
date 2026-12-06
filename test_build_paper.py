@@ -511,6 +511,63 @@ def test_the_vendored_launcher_builds_the_paper_with_the_project_s_copy(tmp_path
     assert not list(project.rglob("__pycache__"))
 
 
+UNSYNCABLE = """[project]
+name = "demo"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["nowhere @ file:///nonexistent/nowhere"]
+"""
+
+
+def test_project_env_false_builds_without_the_project_s_environment(tmp_path):
+    """Both launchers: a project whose own environment can't be made (as one that takes minutes and
+    gigabytes to) still builds its paper."""
+    project = make_project(
+        tmp_path / "repo", CLEAN, toml="project_env = false\n", origin=False
+    )
+    (project / "pyproject.toml").write_text(UNSYNCABLE)
+    toolbox = build_paper(project)
+    assert toolbox.returncode == 0, toolbox.stderr
+    assert toolbox.stdout.startswith("paper/build/DRAFT-paper.pdf: ")
+    assert build_paper(project, "vendor").returncode == 0
+    env = {k: v for k, v in without_repo_vars(os.environ).items() if k != "AI_AGENT"}
+    own = subprocess.run(
+        [str(project / "bin" / "build-paper")],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert own.returncode == 0, own.stderr
+    assert own.stdout.startswith("paper/build/DRAFT-paper.pdf: ")
+
+
+def test_vendor_never_needs_the_project_s_environment(tmp_path):
+    project = make_project(tmp_path / "repo", CLEAN, toml=None, origin=False)
+    (project / "pyproject.toml").write_text(UNSYNCABLE)
+    vendor = build_paper(project, "vendor")
+    assert vendor.returncode == 0, vendor.stderr
+
+
+def test_a_project_env_the_launcher_cant_see_is_an_error_not_a_quiet_sync(tmp_path):
+    project = make_project(
+        tmp_path / "repo", CLEAN, toml='"project_env" = false\n', origin=False
+    )
+    result = build_paper(project)
+    assert result.returncode == 1
+    assert (
+        "paper.toml: write `project_env = false` on a line of its own, unquoted"
+        in result.stderr
+    )
+    wrong = make_project(
+        tmp_path / "wrong", CLEAN, toml='project_env = "no"\n', origin=False
+    )
+    assert "project_env = 'no' isn't the right kind of value" in (
+        build_paper(wrong).stderr
+    )
+
+
 def manifest(project: Path) -> dict:
     return json.loads((project / "paperkit" / "VENDORED").read_text())
 

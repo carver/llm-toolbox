@@ -17,8 +17,15 @@ LAUNCHER = f"""#!/usr/bin/env bash
 # {MARK}; `build-paper vendor --check` there lists
 # where this copy differs from the toolbox's, and `build-paper vendor` updates it.
 root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+# paper.toml's `project_env = false`: outside the project's environment, with paperkit's
+# dependencies alone, for a project whose own environment is heavy (paperkit/README.md)
+project=()
+if grep -Eqs '^[[:space:]]*project_env[[:space:]]*=[[:space:]]*false' "$root/paper/paper.toml"; then
+  project=(--no-project --python '>=3.11')
+fi
 # No __pycache__ in the project, which --final would find uncommitted
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$root${{PYTHONPATH:+:$PYTHONPATH}}" exec uv run -q \\
+  ${{project[@]+"${{project[@]}}"}} \\
   --with-requirements "$root/paperkit/requirements.txt" python -P -m paperkit "$@"
 """
 

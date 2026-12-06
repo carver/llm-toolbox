@@ -14,13 +14,19 @@ until its key is set; a key paperkit doesn't know is an error, so a misspelled r
     max_pdf_mb = 25                    # the PDF's size cap, in MB
     cell = ["model", "prompt_hash"]    # fields one cell's rows share: a rate refuses rows across cells
     figure_font = "Old Standard TT"    # the figures' font; paper/fonts/ holds fonts for Typst and figures
+    project_env = false                # build outside the project's uv environment; the launchers read
+                                       # it (a line of its own, as written here), before paperkit runs
 """
 
+import re
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
 import tomllib
+
+# How the launchers find `project_env = false` (bin/build-paper's pattern, the vendored launcher's grep)
+LAUNCHERS_SEE = re.compile(r"^\s*project_env\s*=\s*false", re.MULTILINE)
 
 
 class ConfigError(ValueError):
@@ -41,6 +47,7 @@ class Config:
     max_pdf_mb: float | None = None
     cell: tuple[str, ...] = ()
     figure_font: str | None = None
+    project_env: bool = True
 
 
 def _checked(name: str, value: Any) -> Any:
@@ -54,7 +61,7 @@ def _checked(name: str, value: Any) -> Any:
             isinstance(item, str) for item in value
         ):
             return tuple(value)
-        case "citations_read_check", bool():
+        case "citations_read_check" | "project_env", bool():
             return value
         case "max_pdf_mb", int() | float() if not isinstance(value, bool):
             return float(value)
@@ -79,4 +86,11 @@ def load(paper_dir: Path) -> Config:
         raise ConfigError(
             f"paper.toml: unknown key {', '.join(unknown)} (known: {', '.join(sorted(known))})"
         )
-    return Config(**{name: _checked(name, value) for name, value in raw.items()})
+    config = Config(**{name: _checked(name, value) for name, value in raw.items()})
+    if not config.project_env and not LAUNCHERS_SEE.search(path.read_text()):
+        # Else the launcher has already synced the project's environment, with nothing said
+        raise ConfigError(
+            "paper.toml: write `project_env = false` on a line of its own, unquoted: the launcher "
+            "reads it before paperkit starts, and didn't find it"
+        )
+    return config

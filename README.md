@@ -1331,7 +1331,10 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   PREFIX...` prints each ledger key starting with a PREFIX, its value and rate on one line (`--how` adds how
   it was computed and its logs). It runs
   inside the project's own uv environment, so a data source can import the
-  project's code, with paperkit's pinned dependencies added. `vendor` copies
+  project's code, with paperkit's pinned dependencies added; with
+  `project_env = false` in `paper/paper.toml` it runs outside that
+  environment, for a project whose own is heavy (torch, say), which uv
+  would otherwise sync in silence before even `-h`. `vendor` copies
   paperkit into the project (`paperkit/`, with a `bin/build-paper` that runs
   it) for collaborators without llm-toolbox, and `vendor --check` lists where
   that copy has drifted from the toolbox's; while a project has its own copy,

@@ -7,15 +7,31 @@ paper/data/ can import the project's code), with paperkit's pinned dependencies 
 working directory, or the working directory outside one. When the project has its own copy,
 paperkit/ at its root (`build-paper vendor`), that copy runs, never the toolbox's; `vendor`
 itself always runs the toolbox's. `build-paper -h` lists the options and the other commands.
+
+With `project_env = false` in paper/paper.toml, it runs outside the project's environment
+(`uv run --no-project`), with paperkit's dependencies alone: for a project whose own environment is
+heavy, such as one with torch, which uv would otherwise sync in silence before even `-h`.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 TOOLBOX_LIB = Path(__file__).resolve().parent.parent / "lib"
+# paper.toml's `project_env = false`, found as the launcher `vendor` writes finds it (its grep),
+# since both run before paperkit can parse the file
+NO_PROJECT_ENV = re.compile(r"^\s*project_env\s*=\s*false", re.MULTILINE)
+
+
+def uses_project_env(root: Path) -> bool:
+    try:
+        toml = (root / "paper" / "paper.toml").read_text()
+    except (OSError, UnicodeDecodeError):
+        return True  # paperkit says what's wrong with the file
+    return not NO_PROJECT_ENV.search(toml)
 
 
 def project_root() -> Path:
@@ -43,7 +59,10 @@ def main() -> int:
     # No __pycache__ in the project (paperkit/, paper/data/), which --final would find uncommitted
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     requirements = lib / "paperkit" / "requirements.txt"
-    command = ["uv", "run", "-q", "--with-requirements", str(requirements)]
+    # vendor only copies files, so it never needs the project's environment
+    in_project = uses_project_env(root) and argv[:1] != ["vendor"]
+    project = [] if in_project else ["--no-project", "--python", ">=3.11"]
+    command = ["uv", "run", "-q", *project, "--with-requirements", str(requirements)]
     # -P: no working directory on the import path, where a project's own paperkit/ would shadow the
     # toolbox's for `vendor`
     os.execvpe("uv", [*command, "python", "-P", "-m", "paperkit", *argv], env)

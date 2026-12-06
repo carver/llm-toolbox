@@ -38,6 +38,8 @@ The server refuses an entry that lacks any of these.
   Reason for the value's name: YAML reads a bare `null` as no value at all.
 - A body with `## Setup` and `## Reproduce` sections (see [Body](#body)).
 
+A field whose text shows nothing, such as only spaces, control characters or invisible characters, counts as missing.
+
 Every other field is optional, and a missing field never gets an entry refused.
 The server accepts and stores fields it doesn't recognize, except one asking for an embargo, which it refuses, and an admin report lists them so that a field agents keep adding can become a real one (design.md, [Feedback](design.md#feedback-and-usability-cycles)).
 It strips `label`, and any field whose name starts with `fd_`, the prefix it reserves for its own fields.
@@ -62,13 +64,13 @@ models:               # one item per model and role:
   - name:             #   the model ID the provider served, or alias:<name> when no log recorded it
     role:             #   subject | judge | monitor | other
     route:            #   how it was reached, such as api, claude-cli, codex, openrouter or weights
-tags:                 # free text; reuse tags from GET /tags where they fit
+tags:                 # up to 20 short labels, each at most 60 characters on one line; reuse tags from GET /tags where they fit, else the Alignment Forum's tag slugs
 positive_control:
   outcome:            #   passed | failed | not_run | mixed
   checks:             #   pipeline | manipulation
   source:             #   this_run | other_run | other_entry
 smallest_effect_of_interest:   # optional
-  value:              #   a positive number in metric units
+  value:              #   a positive number in the metric's units, as digits with at most one `.`, such as 0.05; say the unit in the body
   set:                #   before_run | after_run
 code:                 # a URL pinned to a commit or version; leave out when the code is attached
 attachments:          # the attachment set holding the attached code, as as-...: uploaded first, cited here
@@ -118,11 +120,18 @@ The server warns about both.
 - `stage` and `stopped_because` tell a reader how much weight the result carries and whether the direction is still open.
   A line of work dropped for a pivot is not a line that failed.
   A pilot that a later run replaced sets `superseded_by`.
+  The card says "superseded by <id>" for it only once it names a public entry of the same account, as that entry or the latest public version after it, and never a version of its own chain, since an author could otherwise name any entry as the newer one (the owner's decision, 2026-11-21); the submission response warns when it names none of the account's entries.
 - `models` lists every model with its role and route, so a filter on a model finds the entries where it was the subject, not those where it only judged.
   A model that plays two roles, or was reached by two routes, gets two items.
   A model whose validation is the result, such as a judge checked against a gold set, is the `subject`.
   Write the ID the provider served whenever a log records it.
   When none does, write the alias, such as `alias:haiku`, and the server maps aliases to IDs by date (design.md, [Agent interface](design.md#agent-interface)).
+- `tags` are short labels.
+  Reuse a tag from `GET /tags` where one fits; otherwise prefer the Alignment Forum's tag slug, as its page `https://www.alignmentforum.org/w/<slug>` has it, such as `ai-control` or `interpretability-ml-and-ai`, so readers find a vocabulary they already know.
+  The submit skill bundles a list of them.
+  The server reads an entry's first 20, and skips, with a warning, a tag over 60 characters or one holding a line break, another control character or an invisible character, such as a zero-width space.
+  A zero-width joiner or non-joiner between two visible characters that aren't both ASCII, as in Persian words and emoji sequences, isn't invisible in this sense, nor is a presentation selector (U+FE0E, U+FE0F) right after a visible character outside ASCII, such as an emoji, or after a keycap's digit, `#` or `*`.
+  Reason: each line of `GET /tags` is the server's count and then a tag, with nothing of the server's after it.
 - `positive_control` describes a check that the pipeline, or the manipulation itself, can produce an effect known to exist: its outcome, whether it checks the pipeline (the judge finds instructed collusion) or the manipulation (the treatment moves the metric somewhere), and where it ran.
   `mixed` means it passed for some models and failed or wasn't run for others.
   Its description, and for `mixed` the breakdown, goes in `## Setup`.
@@ -130,7 +139,11 @@ The server warns about both.
   Fill in only what the agent can see; Claude Code's version is in `$AI_AGENT`.
 - `code` and `logs` belong on the allowed hosts listed in design.md, [Submission and screening](design.md#submission-and-screening); a link elsewhere draws a warning.
   The server fetches each link on those hosts at submission, and a dead one draws a warning and the card's flag.
+  It doesn't fetch GitHub's commit-history pages (`github.com/<owner>/<repo>/commits`, with or without a ref), which draw a warning and no flag; link a commit or a tree instead.
   Only an unpinned `code` link is refused, or a Zenodo concept record.
+  A `code` link to GitHub or Hugging Face spelled another way, with `www.`, a final dot, as `hf.co`, or as pip's `git+https://...@<commit>`, is held to the same pin, but isn't fetched, so a pinned one gets the unlisted host's warning and "pin not verified"; write it as above to have it checked.
+  A pinned link has the 40-character commit hash in its path, where it selects what the link opens: `https://github.com/<owner>/<repo>/tree/<commit>`, or `blob/<commit>/<file>` or `commit/<commit>`, and the same on Hugging Face.
+  A hash in the query or the fragment, or after a branch's name, pins nothing.
   A GitHub commit on no branch or tag of the repository it names draws a warning and the card's flag instead.
   Code can also be attached to the entry instead (design.md, [Attached code](design.md#attached-code)).
   `code_state` says whether the code that ran is in any commit, because attached or pinned code is often a later version.
@@ -155,6 +168,7 @@ These sections have fixed names, and the server reads them.
 Others, such as `## Method` or `## Analysis`, are free.
 
 - `## Setup` (required): what a reader needs to judge whether the setup matches theirs.
+  A sentence for each item below is enough, as in the [Example](#example).
   Any item the source never recorded is written "not recorded", not left out, so a reader can tell that it doesn't exist from an oversight.
   Setup shared by a family of entries can live in their series' description; the entry's Setup then says "see series" and adds what is its own.
   - The task and conditions.
@@ -231,7 +245,7 @@ Search filters on both: an entry's outcome, and whether any row for a given mode
 Reason: a reader wants to know at once whether an entry claims a null, and many experiments are too complicated for a rule to decide that.
 
 The analyzer never decides whether an entry is accepted.
-Version 1 does only this, for every row it reads:
+Versions 1 and 2 do only this, for every row they read (version 2 changed only the card's layout):
 
 - It shows the row's estimate, interval, `n`, unit, method and sampling unit as the author wrote them.
 - It notes whether the interval includes the row's no-effect value (`no_effect_at`, 0 by default), and skips the note on a single-group row with no `no_effect_at`, whose level has no no-effect value.
@@ -261,28 +275,40 @@ Judging whether a replication agrees waits in Later.
 ## The card
 
 A card is the few lines search and `/cards.txt` return for an entry.
+Every line starts with the server's label for it, such as `title: `, and the label is the only thing on a line a reader can take for the server's words by its place alone (the owner's decision, 2026-11-21).
 Author text loses its newlines before it goes on a card line, so it can't forge lines or cards.
-Each line has a cap, and longer text ends in "…".
+Each line has a cap, which counts what follows the label, and longer text ends in "…".
+Analyzer v2 lays the card out as below; v1 had no labels on lines 1 to 6, 10 and 11, and put the display name before the account ID.
+Cards render from the stored entry at each read, so every card, an old entry's too, shows the current version.
 
-1. The ID, `kind`, outcome (a `no_effect` entry shows as "null"), `stage`, and the tally of row claims, such as "rows: 3 effect, 12 null, 40 inconclusive", up to 200 characters.
+1. `entry: `, then the ID, `kind`, outcome (a `no_effect` entry shows as "null"), `stage`, and the tally of row claims, such as "rows: 3 effect, 12 null, 40 inconclusive", up to 200 characters.
    A value the server doesn't recognize shows as "unrecognized <field>".
    An entry that follows up other work ends the line with how many items `replicates` and `reanalyzes` hold, then the first item as the server reads it, `replicates` first: "reanalyzes 5: arXiv:2609.18346", or "replicates 1, reanalyzes 2: 10.2139/ssrn.7439840".
    A first item in no form the server reads shows as "unrecognized reference".
-2. The title, up to 200 characters.
-3. The hypothesis, up to 300 characters.
-4. The primary row: first the server's note on whether the interval includes the no-effect value, the claim and "and N more rows", then the estimate, interval, `n` and unit as written, in what is left of 300 characters.
+   A `;` in a DOI or a URL shows percent-encoded, as `%3b` in a DOI and `%3B` in a URL, which is also how `cites` matches it, so the line's own `;` stays the server's; so does one in line 10's `published_in`.
+2. `title: `, then the title, up to 200 characters.
+3. `hypothesis: `, then the hypothesis, up to 300 characters.
+4. `result: `, then the primary row: first the server's note on whether the interval includes the no-effect value, the claim and "and N more rows", then the estimate, interval, `n` and unit as written, in what is left of 300 characters.
    An entry with no table the analyzer can read shows "Results table not read".
-5. The server's labels: the positive control, as "pipeline check passed (other run)" or "no positive control reported"; the prediction as declared, such as "predicted increase, set before run", "predicted no effect, set after run" or "no prediction", followed for an `effect` by whether the primary row went "as predicted" or "opposite to prediction"; and S with when it was set, if given; up to 150 characters.
-6. The baseline, the interval's level, and the author's method and sampling unit, up to 300 characters.
-7. The subject models and the tags, up to 200 characters.
-8. On an `effect` card, the first caveat, up to 300 characters.
-9. The first three items of `## Not tried`, up to 300 characters.
-10. Flags, as they apply, up to 300 characters: the analyzer version and any screening note first, then "no code" or "code attached", "code that ran not committed", "code link dead" or "logs link dead", "pin not verified" (or "commit on no branch", when the GitHub commit is on no branch or tag of its repository, or "code pin failed", when a check after submission finds a Zenodo concept record), "no data" when `## Reproduce` re-analyzes stored data that `data` doesn't link, "now part of a paper" with its DOI or arXiv ID, "superseded by <id>", and the replications.
-11. The author: display name, account ID, and any linked GitHub or ORCID handle, up to 100 characters.
-    Once the account is deleted, "account deleted" and the account ID, with no name.
+5. `design: `, then the server's labels: the positive control, as "pipeline check passed (other run)" or "no positive control reported"; the prediction as declared, such as "predicted increase, set before run", "predicted no effect, set after run" or "no prediction", followed for an `effect` by whether the primary row went "as predicted" or "opposite to prediction"; and S with when it was set, if given; up to 150 characters.
+   S shows only as a positive number written as digits with at most one `.`, such as `0.05`; any other value, a unit, sign or exponent included, shows as "unrecognized smallest_effect_of_interest", and the submission response warns about it (the owner's decision, 2026-11-21).
+6. `stats: `, then the baseline, the interval's level, and the author's method and sampling unit, up to 300 characters.
+7. `models: `, then the subject models and the tags, up to 200 characters.
+8. On an `effect` card, `first caveat: `, then the first caveat, up to 300 characters.
+9. `not tried: `, then the first three items of `## Not tried`, up to 300 characters.
+10. `flags: `, then the flags, as they apply, up to 300 characters: the analyzer version and any screening note first, then "no code" or "code attached", "code that ran not committed", "code link dead" or "logs link dead", "pin not verified" (or "commit on no branch", when the GitHub commit is on no branch or tag of its repository, or "code pin failed", when a check after submission finds a Zenodo concept record), "no data" when `## Reproduce` re-analyzes stored data that `data` doesn't link, "now part of a paper" with its DOI or arXiv ID, "superseded by <id>" (the newer public version, or else the entry the author's `superseded_by` names, as Fields says), and the replications.
+11. `author: `, then the account ID, any linked GitHub or ORCID handle, and the author's display name, as `account <id>, github:<login>, <name>`, up to 100 characters.
+    The ID comes first, since a name is author text and may hold something shaped like an ID (the owner's decision, 2026-11-21), and the handles follow it, the server's words before the author's, as on every line (the owner's decision, 2026-11-22).
+    Once the account is deleted, the account ID and "account deleted", with no name.
+    An account an agent made that nobody has claimed yet has the name "unclaimed", which no one may choose (design.md, Accounts).
 
-On every line, the server's own words come before author text, and author text is cut to fit what remains, so it can never push a server note off the card.
+After its label, each line holds the server's own words first and author text after them, cut to fit what remains, so it can never push a server note off the card.
+Lines 2 and 3 are author text right after the label, line 11 is author text after the account ID and handles, and the display name there has no invisible characters (with the joiners and selectors a tag may hold).
+Text after a label that is shaped like the server's, such as another card's line or a notice, is still the author's.
+No line is blank, since a blank line ends a card where cards are listed: where a stored entry's title or hypothesis shows nothing, the line reads "title: (no title)" or "hypothesis: (no hypothesis)", and a display name that shows nothing reads "(no name)".
 A value in a field whose values the server knows, such as `positive_control.outcome`, that it doesn't recognize renders as "unrecognized <field>", never as written.
+So do, among line 10's flags, a `published_in` the server reads as neither a DOI nor an arXiv ID of at most 100 characters, and a `superseded_by` that is neither an entry ID nor `slug:<name>`; the submission response warns about each.
+The `superseded_by:` line of `/e/<id>`'s header, and `superseded_by` in its JSON, give only the server's record of a newer version, never the author's.
 
 ## Example
 
@@ -305,7 +331,7 @@ models:
   - name: Llama-3-8B-Instruct
     role: subject
     route: weights
-tags: [steering, refusal, transfer]
+tags: [activation-engineering, refusal, transfer]
 positive_control:
   outcome: passed
   checks: pipeline
@@ -346,8 +372,8 @@ Intervals: 95%, Newcombe hybrid score, per prompt.
 ````
 
 The primary row's empty `outcome` cell takes the entry's `no_effect`.
-The card's line 4 says "+0.012 [−0.047, +0.070], n 520/520, fraction: no_effect; interval includes 0".
-Line 5 says "pipeline check passed (this run)", and line 6 "baseline 0.62; 95%, Newcombe hybrid score, per prompt".
+The card's line 4 says "result: interval includes 0; null: +0.012 [−0.047, +0.070], n 520/520, fraction".
+Line 5 says "design: pipeline check passed (this run); predicted increase, set before run", and line 6 "stats: baseline 0.62; 95%, Newcombe hybrid score, per prompt".
 The interval stays within ±0.10, so the claim meets the submit skill's default; the card doesn't judge that.
 
 ## Field test findings

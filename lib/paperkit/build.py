@@ -43,6 +43,7 @@ from paperkit.fit import OverCap, over_cap
 from paperkit.git import Repo
 from paperkit.ledger import DuplicateKey, Ledger, Provenance, display
 from paperkit.lookup import PAGE_TEXTS
+from paperkit.prose import sentence_lines
 from paperkit.typeset import BuildError, Typeset, typeset
 from paperkit.vendor import edit_warnings
 
@@ -386,7 +387,11 @@ def _build(
         size=len(page.pdf),
         changed=changed,
         problems=problems,
-        warnings=unclaimed_wording(paper_text) + edit_warnings(paper_dir.parent),
+        warnings=(
+            unclaimed_wording(paper_text)
+            + sentence_lines(paper_text)
+            + edit_warnings(paper_dir.parent)
+        ),
         over_cap=over_cap(page, paper_text, config.page_cap),
         new=new,
     )

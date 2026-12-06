@@ -53,7 +53,7 @@ Start `paper.typ` with paperkit's functions and the layout:
 
 Every build writes `build/paperkit.typ` (this folder's `lib.typ`) and the default template beside it, so paper.typ compiles from a fresh checkout after one build.
 
-Write one sentence per line, so diffs and merges go sentence by sentence. Never type a number from the data. Cite it by its key, and the build fills it in:
+Write one sentence per line, so diffs and merges go sentence by sentence, and two people's edits to one paragraph don't conflict; a build warns of each line that isn't one (below). Never type a number from the data. Cite it by its key, and the build fills it in:
 
 | in paper.typ | renders | for |
 |---|---|---|
@@ -126,6 +126,8 @@ Always:
 
 It also warns, without refusing anything, about a sentence that cites the ledger and holds a word such as "every", "none", "most" or "fell" with no `#claim` later in its paragraph.
 
+It warns the same way about each `paper.typ` line that isn't one whole sentence: a line that holds two (`line 41: holds two sentences; start a new line at "The second"`), and a sentence wrapped across lines (`lines 41-43: a sentence runs across lines`). Only prose counts, not comments, strings, raw text, math, headings or a call's arguments, though a content block such as an abstract or a caption is prose. It leans toward silence: a sentence ends at `.`, `?` or `!` before a capital letter, an abbreviation's period (`et al.`, `Fig.`, an initial) ends nothing, nor does a run-in heading (`*Setup.*`) or a quoted question, a list item goes on only in a line indented under it, and a line that starts with a call (`#unnumbered[Title]`) is taken for a block of its own.
+
 `paper/paper.toml` turns on the rest. Without its key, a check doesn't run:
 
 ```toml
@@ -178,6 +180,7 @@ An agent builds the paper in a worktree of its own (`git worktree add --detach .
 | `watch.py` | `build-paper watch` |
 | `vendor.py` | `build-paper vendor` |
 | `lookup.py` | `build-paper find` and `keys` |
+| `prose.py` | the warning for a line that isn't one whole sentence |
 | `fit.py` | the over-cap report |
 | `git.py` | the repository: its commit, its changes, what's pushed |
 | `lib.typ` | the Typst functions paper.typ uses, and the draft marks |

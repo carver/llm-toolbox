@@ -393,6 +393,21 @@ def test_a_swallowed_semicolon_and_hash_are_problems_and_unclaimed_wording_a_war
     )
 
 
+def test_a_sentence_without_a_line_of_its_own_is_a_warning_its_own_line_names(tmp_path):
+    text = (
+        '#import "build/paperkit.typ": *\n#show: paper.with(abstract: [x])\n'
+        "The first sentence. The second one\nruns on to here.\n"
+    )
+    result = build_paper(make_project(tmp_path / "repo", text, toml=None, origin=False))
+    assert result.returncode == 0
+    assert (
+        "2 warnings (neither a draft nor --final refuses them):\n"
+        '  line 3: holds two sentences; start a new line at "The second"\n'
+        "  lines 3-4: a sentence runs across lines; keep each sentence on one line\n"
+        in result.stdout
+    )
+
+
 def test_a_figure_drawn_under_another_section_than_its_own_is_a_problem(
     tmp_path, server
 ):

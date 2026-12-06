@@ -15,9 +15,12 @@ import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from paperkit import figures
+
+# Not `def figure[T]`: a project pinned to Python 3.11 runs this in its own environment
+T = TypeVar("T")
 
 
 class DuplicateKey(ValueError):
@@ -117,7 +120,7 @@ class Ledger:
             )
         self._add(key, "table", how, header=header, rows=rows)
 
-    def figure[T](
+    def figure(
         self,
         key: str,
         draw: Callable[[Any, T], None],

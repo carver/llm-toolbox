@@ -25,7 +25,7 @@ build-paper keys PREFIX...  # each ledger key starting with a PREFIX: its value 
 
 `find` ignores case and whitespace, so a phrase matches across the PDF's line breaks, and a word hyphenated at a line's end matches whole. `keys` reads `build/numbers.json`, one line a key, where `build/numbers.md` lists the whole ledger.
 
-`build-paper` is llm-toolbox's `bin/build-paper` (or a project's own, below). It runs paperkit inside the project's own uv environment (`uv run`, so a data source can import the project's code), with paperkit's pinned dependencies (`requirements.txt`) added. The project is the git repository holding the working directory. paperkit started as a copy of the paper build in apart-research-collusion-sprint-2026 (`paper/`, at 1f78fba).
+`build-paper` is llm-toolbox's `bin/build-paper` (or a project's own, below). It runs paperkit inside the project's own uv environment (`uv run`, so a data source can import the project's code), with paperkit's pinned dependencies (`requirements.txt`) added. That environment's Python is the project's, so paperkit keeps to Python 3.11's grammar (`test_paperkit_python.py`). The project is the git repository holding the working directory. paperkit started as a copy of the paper build in apart-research-collusion-sprint-2026 (`paper/`, at 1f78fba).
 
 ## Sharing the build
 

@@ -7,9 +7,12 @@ import hashlib
 import io
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from paperkit.atomic import write_atomic
+
+# Not `def render[T]`: a project pinned to Python 3.11 runs this in its own environment
+T = TypeVar("T")
 
 _pyplot: Any = None  # matplotlib.pyplot, once a figure has been drawn
 _fonts: tuple[Path | None, str | None] = (None, None)  # use_fonts' arguments
@@ -51,7 +54,7 @@ def _plt() -> Any:
     return _pyplot
 
 
-def render[T](
+def render(
     path: Path, draw: Callable[[Any, T], None], data: T, size: tuple[float, float]
 ) -> str:
     """Draws `data` with draw(ax, data) on a figure of `size` inches, to the SVG at `path`. Returns the

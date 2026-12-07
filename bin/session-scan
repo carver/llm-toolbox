@@ -237,10 +237,19 @@ agent had already raised what it says; a question the user sends back to \
 clarify, which means it was unclear; the agent correcting itself ("correcting \
 what I told you", "my reasoning didn't hold"); the user renaming or redefining \
 what the agent built. A design built on a premise nobody \
-checked, which the user or a test then showed false; a bug or problem the agent \
+checked, which the user or a test then showed false; a plan, pitch or \
+recommendation the user approved that rested on a claim the agent could have \
+checked in minutes (a fetch, a grep, a query) and checked only afterwards, when \
+the check showed it false; a bug or problem the agent \
 noticed and set aside ("left for later", "out of scope", a TODO), which still \
-needs a fix; a promise to note, file or post something once work lands that \
-the session never kept. A flaw in a brief or plan that cost a fix cycle: a review finding, \
+needs a fix; a failure that shows in output the agent read (a `failed:` line in \
+a log it tailed, an error or a failing mark in a state file it printed) and \
+that it neither looked into nor told the user about; a promise to note, file or \
+post something once work lands that \
+the session never kept. An action that reaches outside the session (a change to \
+another person's account, a device or service switched on, a cron job \
+installed, a message sent) that the agent took without asking, where the \
+user's turns approve the goal and not that step. A flaw in a brief or plan that cost a fix cycle: a review finding, \
 a test rewritten after review, or a side agent's note that traces back to a \
 choice the brief made, above all one the issue's own text or a design doc \
 argued against. A tool that answered about the wrong target: another session, \

@@ -1,0 +1,15 @@
+# Why: Run a move's cheap read-only test before recommending it: one session recommended a move on a catalog field that a ten-minute fetch, run after the user approved, showed to be unreliable
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -116,6 +116,11 @@
+ 
+ ### 5. Recommend and stop
+ 
++Before recommending, run the first cheap test of each move you might pick when
++it only reads (a fetch, a grep, a query, a dry run) and takes minutes. Give each
++result with its move, and say which tests you left unrun. A move whose test
++fails is recommended only as what the test left of it.
++
+ Give a crisp 2–3 sentence recommendation on which move (or hybrid) you would
+ pick and why. If the Direct Move or Upstream Move genuinely wins, say so.
+ 

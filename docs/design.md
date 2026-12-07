@@ -1326,6 +1326,20 @@ missed one among them. A premise the user corrected sits in the user's turns,
 which /upskill's agent reads itself. The scan found 5 real findings the old pitch
 lacked.
 
+Three more kinds no reader raised, on session c84103a6 (series-watch,
+2026-12-06), each on the agent's own list: a recommendation the user approved
+that rested on a claim a ten-minute fetch, run afterwards, showed false; a
+failing series in a state file the agent printed and passed over; and a device
+made on another person's account without asking. The first two are not what
+"a premise nobody checked" and "set aside" caught: no test or user showed the
+premise false, the agent's own late check did, and nothing was said about the
+failure, so no set-aside phrase marks it. The Mistakes category now names all
+three. Rereading that session's chunks with the new text, the reader raised the
+third and still not the first two, which the digest doesn't show it: the fetch's
+result and the state file's failing mark are in tool output the digest cuts, and
+no message of the agent's that the digest keeps says the premise had failed. So
+these two stay on /upskill's own list until the digest carries such output.
+
 The scored runs, the held-out check and the script that compares a verifier's
 verdicts with the scored ones are kept outside the repo, in
 /home/carver/code/claudedev/keep/session-scan/; its README.md says what each

@@ -142,22 +142,14 @@ def status(pid: int) -> Status | None:
     fields = stat[stat.rindex(b")") + 2 :].split()
     start = fields[19]  # stat field 22, starttime, in clock ticks since boot
     age = max(0.0, float(uptime.split()[0]) - int(start) / os.sysconf("SC_CLK_TCK"))
-    return Status(
-        int(fields[1]), int(fields[2]), _state(fields[0]), start.decode(), age
-    )
+    state = _state(fields[0].decode())
+    return Status(int(fields[1]), int(fields[2]), state, start.decode(), age)
 
 
-def _state(code: bytes | str) -> str:
+def _state(code: str) -> str:
     """RUNNING, STOPPED or ZOMBIE, from the state letter /proc/PID/stat or ps's stat
     column starts with (ps adds flags after it)."""
-    letter = code[:1]
-    return (
-        ZOMBIE
-        if letter in (b"Z", "Z")
-        else STOPPED
-        if letter in (b"T", "T")
-        else RUNNING
-    )
+    return {"Z": ZOMBIE, "T": STOPPED}.get(code[:1], RUNNING)
 
 
 def ancestors(pid: int, listed: dict[int, Process]) -> set[int]:

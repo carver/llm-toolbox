@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import without_repo_vars
+from conftest import linux_only, without_repo_vars
 
 ROOT = Path(__file__).resolve().parent
 HEAVY = ROOT / "bin" / "heavy"
@@ -162,7 +162,11 @@ def test_each_run_goes_on_the_promises_log(tmp_path):
 
 # The machine's speed (lib/machinespeed.py): heavy judges a job by the newest probe of
 # the last 5 minutes, and probes again after it exits, in a child of its own, which
-# the suite turns off (conftest) except where a test turns it on (after_exit).
+# the suite turns off (conftest) except where a test turns it on (after_exit). The
+# probe stays Linux-only for now, by the user's decision: heavy on macOS runs without it.
+speed_probe = linux_only(
+    "heavy's speed probe (decided: heavy on macOS runs without it)"
+)
 
 
 def speed_file():
@@ -253,6 +257,7 @@ def logged_speed(repo_name, name):
     return line.split("\t")[8]
 
 
+@speed_probe
 def test_every_job_is_probed_after_heavy_exits(tmp_path):
     repo = make_repo(tmp_path / "proj")
 
@@ -271,6 +276,7 @@ def test_every_job_is_probed_after_heavy_exits(tmp_path):
     assert (mark, factor) == ("probe", "-")
 
 
+@speed_probe
 def test_heavy_exits_and_frees_its_slot_before_its_probe_runs(tmp_path):
     # The fake probe is a pipe, so the probe waits until the test writes to it.
     pipe = tmp_path / "probe"
@@ -305,6 +311,7 @@ def test_heavy_exits_and_frees_its_slot_before_its_probe_runs(tmp_path):
     assert (float(process), mark) == (0.02, "fake")
 
 
+@speed_probe
 def test_a_job_ending_while_a_probe_runs_starts_none(tmp_path, probe):
     repo = make_repo(tmp_path / "proj")
     seed()
@@ -320,6 +327,7 @@ def test_a_job_ending_while_a_probe_runs_starts_none(tmp_path, probe):
     assert speed_lines() == []
 
 
+@speed_probe
 def test_a_probe_names_the_load_in_the_moment_before_it(tmp_path, monkeypatch):
     monkeypatch.delenv("HEAVY_STAT")  # the real /proc/stat, which moves
     repo = make_repo(tmp_path / "proj")
@@ -330,6 +338,7 @@ def test_a_probe_names_the_load_in_the_moment_before_it(tmp_path, monkeypatch):
     assert 0 <= float(load) <= os.cpu_count()
 
 
+@speed_probe
 def test_a_probe_takes_the_load_of_the_busier_moment_before_or_during_it(
     tmp_path, monkeypatch
 ):
@@ -362,6 +371,7 @@ def test_a_probe_takes_the_load_of_the_busier_moment_before_or_during_it(
     assert abs(float(line[6]) - len(cpus)) < 0.05, line
 
 
+@speed_probe
 def test_a_faked_probe_is_marked(tmp_path, probe):
     repo = make_repo(tmp_path / "proj")
 
@@ -371,6 +381,7 @@ def test_a_faked_probe_is_marked(tmp_path, probe):
     assert (int(vcpu), load) == (min(os.sched_getaffinity(0)), "2.50")
 
 
+@speed_probe
 def test_a_probe_is_judged_against_the_usual_speed(tmp_path, probe):
     usual_speed(0.01)
     repo = make_repo(tmp_path / "proj")
@@ -380,6 +391,7 @@ def test_a_probe_is_judged_against_the_usual_speed(tmp_path, probe):
     assert line[8] == "0.40"
 
 
+@speed_probe
 def test_with_fewer_than_twenty_probes_the_speed_is_unknown(tmp_path, probe):
     usual_speed(0.01, count=19)
     repo = make_repo(tmp_path / "proj")
@@ -398,6 +410,7 @@ def test_with_fewer_than_twenty_probes_the_speed_is_unknown(tmp_path, probe):
         {"mark": "spell"},  # taken during a slow spell
     ],
 )
+@speed_probe
 def test_probes_that_dont_count_toward_the_usual_speed(tmp_path, probe, seeded):
     usual_speed(0.01, **seeded)
     repo = make_repo(tmp_path / "proj")
@@ -407,6 +420,7 @@ def test_probes_that_dont_count_toward_the_usual_speed(tmp_path, probe, seeded):
     assert line[8] == "-"
 
 
+@speed_probe
 def test_fakes_dont_count_for_a_probe_that_fakes_none(tmp_path, monkeypatch):
     # Fakes for every vCPU under every load, so the real probe, on whichever vCPU and
     # under whatever load, would find a usual speed if they counted.
@@ -425,6 +439,7 @@ def test_fakes_dont_count_for_a_probe_that_fakes_none(tmp_path, monkeypatch):
     assert (line[7], line[8]) == ("probe", "-")
 
 
+@speed_probe
 def test_a_probe_judged_at_a_quarter_speed_or_above_counts(tmp_path, probe):
     usual_speed(0.01, factor="0.25")
     repo = make_repo(tmp_path / "proj")
@@ -447,6 +462,7 @@ def test_a_probe_judged_at_a_quarter_speed_or_above_counts(tmp_path, probe):
         (15.0, "0.80"),  # past 6 vCPUs the power budget is spent: one bucket
     ],
 )
+@speed_probe
 def test_the_usual_speed_is_of_probes_under_the_same_load(
     tmp_path, probe, load, factor
 ):
@@ -474,6 +490,7 @@ def test_the_usual_speed_is_of_probes_under_the_same_load(
     ],
     ids=["only", "busier", "quieter first", "nearest"],
 )
+@speed_probe
 def test_a_load_with_no_usual_speed_borrows_the_nearest_loads(
     tmp_path, probe, seeded, load, factor
 ):
@@ -485,6 +502,7 @@ def test_a_load_with_no_usual_speed_borrows_the_nearest_loads(
     assert line[8] == factor
 
 
+@speed_probe
 def test_the_usual_speed_is_the_median_of_the_probes(tmp_path, probe):
     # 9 of 20 at 10 ms, 11 at 40: the median is 40 ms, the fastest tenth 10.
     seed(probe_line(0.01) * 9, probe_line(0.04) * 11)
@@ -495,6 +513,7 @@ def test_the_usual_speed_is_the_median_of_the_probes(tmp_path, probe):
     assert line[8] == "0.50"
 
 
+@speed_probe
 def test_a_probe_faster_than_usual_reads_as_the_usual_speed(tmp_path, probe):
     usual_speed(0.01)
     repo = make_repo(tmp_path / "proj")
@@ -518,6 +537,7 @@ def first_cell(index=0):
     return f"{first}:{index}"
 
 
+@speed_probe
 def test_a_probe_is_judged_against_the_usual_time_machine_speed_kept(tmp_path, probe):
     # The kept time, 10 ms, though the last days' probes say 40.
     usual_speed(0.04)
@@ -529,6 +549,7 @@ def test_a_probe_is_judged_against_the_usual_time_machine_speed_kept(tmp_path, p
     assert line[8] == "0.50"
 
 
+@speed_probe
 def test_a_kept_usual_time_judges_with_no_probes_left(tmp_path, probe):
     alert_state(usual={first_cell(): 0.01})
     repo = make_repo(tmp_path / "proj")
@@ -563,6 +584,7 @@ def test_a_kept_usual_time_judges_with_no_probes_left(tmp_path, probe):
         "huge",
     ],
 )
+@speed_probe
 def test_a_kept_usual_time_that_makes_no_sense_is_ignored(tmp_path, probe, state):
     usual_speed(0.01)
     alert_state(**state)
@@ -578,6 +600,7 @@ def reading(minutes_ago, factor=0.1):
     return {"at": when.isoformat(), "factor": factor}
 
 
+@speed_probe
 def test_a_probe_during_a_slow_spell_is_marked_and_judged(tmp_path, probe):
     usual_speed(0.01)
     alert_state(slow=True, readings=[reading(30), reading(19)])
@@ -599,6 +622,7 @@ def test_a_probe_during_a_slow_spell_is_marked_and_judged(tmp_path, probe):
     ],
     ids=["no spell", "stale", "no readings", "no list", "no time"],
 )
+@speed_probe
 def test_a_probe_outside_a_fresh_slow_spell_isnt_marked(tmp_path, probe, state):
     usual_speed(0.01)
     alert_state(**state)
@@ -609,6 +633,7 @@ def test_a_probe_outside_a_fresh_slow_spell_isnt_marked(tmp_path, probe, state):
     assert (line[7], line[8]) == ("fake", "0.20")
 
 
+@speed_probe
 def test_probes_from_before_a_reset_dont_count(tmp_path, probe):
     usual_speed(0.01, age=120)
     alert_state(reset=(datetime.now(UTC) - timedelta(seconds=60)).isoformat())
@@ -619,6 +644,7 @@ def test_probes_from_before_a_reset_dont_count(tmp_path, probe):
     assert line[8] == "-"
 
 
+@speed_probe
 def test_probes_since_a_reset_count(tmp_path, probe):
     usual_speed(0.01, age=30)
     alert_state(reset=(datetime.now(UTC) - timedelta(seconds=60)).isoformat())
@@ -629,6 +655,7 @@ def test_probes_since_a_reset_count(tmp_path, probe):
     assert line[8] == "0.50"
 
 
+@speed_probe
 def test_the_speed_file_is_trimmed_to_its_newest_two_thousand(tmp_path, probe):
     usual_speed(count=4001)
     repo = make_repo(tmp_path / "proj")
@@ -640,6 +667,7 @@ def test_the_speed_file_is_trimmed_to_its_newest_two_thousand(tmp_path, probe):
     assert lines[-1][2] == "0.500000"
 
 
+@speed_probe
 def test_a_run_counts_at_the_speed_of_the_newest_probe(tmp_path):
     seed(probe_line(factor="0.90", age=240), probe_line(factor="0.40", age=120))
     repo = make_repo(tmp_path / "proj", promise("nap", "^true", TINY))
@@ -657,6 +685,7 @@ def test_a_run_counts_at_the_speed_of_the_newest_probe(tmp_path):
     assert len(speed_lines()) == 2  # the job's end took no probe of its own
 
 
+@speed_probe
 def test_a_run_counts_at_the_speed_of_a_probe_from_a_slow_spell(tmp_path):
     seed(
         probe_line(factor="0.90", age=240),
@@ -669,6 +698,7 @@ def test_a_run_counts_at_the_speed_of_a_probe_from_a_slow_spell(tmp_path):
     assert logged_speed("proj", "nap") == "0.40"
 
 
+@speed_probe
 def test_a_newer_probe_of_unknown_speed_gives_way_to_a_known_one(tmp_path):
     seed(probe_line(factor="0.40", age=60), probe_line(factor="-", age=30))
     repo = make_repo(tmp_path / "proj", promise("nap", "^true", TINY))
@@ -680,6 +710,7 @@ def test_a_newer_probe_of_unknown_speed_gives_way_to_a_known_one(tmp_path):
     assert logged_speed("proj", "nap") == "0.40"
 
 
+@speed_probe
 def test_a_run_its_slow_machine_explains_doesnt_count(tmp_path):
     # 0.1 s is 2.5x a 0.04 s promise; at 0.05x speed it's under 0.01 s.
     seed(probe_line(factor="0.05"))
@@ -700,6 +731,7 @@ def test_a_run_its_slow_machine_explains_doesnt_count(tmp_path):
         {"factor": "0.40", "age": 60, "mark": "fake"},  # a test's, and none faked
     ],
 )
+@speed_probe
 def test_with_no_known_speed_from_the_last_five_minutes_a_run_counts_raw(
     tmp_path, newest
 ):
@@ -713,6 +745,7 @@ def test_with_no_known_speed_from_the_last_five_minutes_a_run_counts_raw(
     assert logged_speed("proj", "nap") == "-"
 
 
+@speed_probe
 def test_a_speed_file_it_cant_read_is_one_note_and_the_job_keeps_its_status(tmp_path):
     speed_file().mkdir(parents=True)
     repo = make_repo(tmp_path / "proj")
@@ -724,6 +757,7 @@ def test_a_speed_file_it_cant_read_is_one_note_and_the_job_keeps_its_status(tmp_
     assert line.startswith("heavy: can't measure the machine's speed (")
 
 
+@speed_probe
 def test_heavy_speed_prints_the_usual_time_by_vcpu_and_load():
     now = datetime.now(UTC)
     when = now.isoformat(timespec="seconds")
@@ -758,6 +792,7 @@ def test_heavy_speed_prints_the_usual_time_by_vcpu_and_load():
     assert len(rows) == 4, done.stdout  # a header line, the columns and 2 vCPUs
 
 
+@speed_probe
 def test_heavy_speed_with_no_probes_says_so(tmp_path):
     done = subprocess.run(
         [str(HEAVY), "speed"],
@@ -772,6 +807,7 @@ def test_heavy_speed_with_no_probes_says_so(tmp_path):
     assert done.stdout.startswith("heavy speed: no probes in the last 3 days")
 
 
+@speed_probe
 def test_the_test_knobs_need_perf_promises_dir(tmp_path):
     # A copy of heavy in a repo of its own, so its speed file lands in that repo's
     # git dir, as the real one lands in llm-toolbox's, and not in this checkout's.

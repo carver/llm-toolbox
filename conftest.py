@@ -23,6 +23,7 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -92,11 +93,18 @@ def linux_only(reason):
 KNOWN_FAILURES = Path(__file__).with_name("macos-known-failures.txt")
 
 
+class KnownFailure(NamedTuple):
+    reason: str
+    strict: bool
+
+
 def known_failures(path):
-    """{node id: reason} from the list at `path`: a node id a line, under a `## `
-    heading that gives the reason; other `#` lines and blank ones are skipped. No
-    file, no list, as for the copies of this file other tests run: a list lost from
-    the repo turns the macOS job red, its tests failing there unexpected."""
+    """{node id: KnownFailure} from the list at `path`: a node id a line, under a
+    `## ` heading that gives the reason; other `#` lines and blank ones are skipped.
+    A comment after the id that starts `# flaky` marks a test that passes on some
+    runs, which can't be strict. No file, no list, as for the copies of this file
+    other tests run: a list lost from the repo turns the macOS job red, its tests
+    failing there unexpected."""
     found, reason = {}, ""
     if not path.exists():
         return found
@@ -105,7 +113,9 @@ def known_failures(path):
         if line.startswith("## "):
             reason = line[3:]
         elif line and not line.startswith("#"):
-            found[line] = reason
+            nodeid, _, comment = line.partition(" #")
+            flaky = comment.strip().startswith("flaky")
+            found[nodeid.strip()] = KnownFailure(reason, strict=not flaky)
     return found
 
 
@@ -131,17 +141,18 @@ class DeadKnownFailures(pytest.Item):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(session, config, items):
-    """Marks each test macos-known-failures.txt lists xfail(strict=True) on macOS.
-    First of the hooks, before -k and -m deselect, so `items` holds every test of the
-    files collected, in each xdist worker as in a run without one. A line that
+    """Marks each test macos-known-failures.txt lists xfail on macOS, strict unless
+    its line says flaky. First of the hooks, before -k and -m deselect, so `items`
+    holds every test of the files collected, in each xdist worker as in a run without one. A line that
     matches none of them fails the run, unless pytest was given paths, which collect
     only part of the suite."""
     listed = known_failures(KNOWN_FAILURES)
     if running_platform() == "darwin":
         for item in items:
             if item.nodeid in listed:
-                reason = f"{KNOWN_FAILURES.name}: {listed[item.nodeid]}"
-                item.add_marker(pytest.mark.xfail(strict=True, reason=reason))
+                known = listed[item.nodeid]
+                reason = f"{KNOWN_FAILURES.name}: {known.reason}"
+                item.add_marker(pytest.mark.xfail(strict=known.strict, reason=reason))
     if config.args_source == pytest.Config.ArgsSource.ARGS:
         return
     dead = sorted(set(listed) - {item.nodeid for item in items})

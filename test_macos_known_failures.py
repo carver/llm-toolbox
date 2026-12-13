@@ -126,6 +126,18 @@ def test_a_listed_test_that_passes_on_macos_fails_the_run(project):
     assert "[XPASS(strict)] macos-known-failures.txt: small fixes" in result.stdout
 
 
+def test_a_line_marked_flaky_may_pass_or_fail_on_macos(project):
+    """`# flaky` after the id makes it xfail(strict=False): a pass is XPASS, not a
+    failure."""
+    result = project.run(
+        "## a race: sometimes\n"
+        "test_inner.py::test_passes  # flaky\n"
+        "test_inner.py::test_fails # flaky: one run in three\n"
+    )
+    assert result.returncode == 0, result.stdout
+    assert "1 passed, 1 skipped, 1 xfailed, 1 xpassed" in result.stdout
+
+
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_a_line_that_matches_no_test_fails_the_run(project, platform):
     result = project.run(

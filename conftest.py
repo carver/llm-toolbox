@@ -367,8 +367,10 @@ def started_child(parent: int, arg: str) -> int:
 
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        for pid, process in procinfo.processes().items():
-            if process.parent == parent and arg in process.cmdline.split():
+        kids = procinfo.children(parent)
+        listed = procinfo.processes() if kids else {}
+        for pid in kids:
+            if pid in listed and arg in listed[pid].cmdline.split():
                 return pid
         time.sleep(0.01)
     raise AssertionError(

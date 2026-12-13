@@ -36,6 +36,9 @@ import pytest
 
 from conftest import linux_only
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from procmatch import running
+
 TOOL = Path(__file__).resolve().parent / "bin" / "drive-agent"
 
 # The system's folders, after tmux's and the running Python's, which on macOS lie
@@ -2231,8 +2234,7 @@ def test_a_kill_server_that_never_returns_still_ends_the_server_and_says_so(
 def ended(pid: int, deadline: float) -> bool:
     """Whether `pid` is gone, or a zombie, by `deadline`."""
     while time.time() < deadline:
-        status = drive_agent.procinfo.status(pid)
-        if status is None or status.state == drive_agent.procinfo.ZOMBIE:
+        if not running(pid):
             return True
         time.sleep(0.05)
     return False

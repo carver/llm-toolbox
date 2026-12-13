@@ -262,16 +262,23 @@ def running(pid: int) -> bool:
 def test_without_f_a_parent_and_child_are_marked_but_not_told_to_anchor(
     tmp_path,
 ) -> None:
-    # A copy of bash by another name, since macOS names a #! script's process for
-    # its interpreter, where Linux names it for the script.
     name = "t" + uuid.uuid4().hex[:12]  # a process name is at most 15 characters
-    shell = tmp_path / name
-    shutil.copy(shutil.which("bash"), shell)
-    script = tmp_path / "script"
-    script.write_text(
-        'if [ "$1" = child ]; then sleep 300; true; else "$BASH" "$0" child; true; fi\n'
-    )
-    parent = subprocess.Popen([str(shell), str(script)], start_new_session=True)
+    if procinfo.LINUX:  # Linux names a #! script's process for the script
+        script = tmp_path / name
+        script.write_text(
+            '#!/bin/bash\nif [ "$1" = child ]; then sleep 300; true; else "$0" child; true; fi\n'
+        )
+        script.chmod(0o755)
+        argv = [str(script)]
+    else:  # macOS names it for its interpreter, so this runs a copy of bash by the name
+        shell = tmp_path / name
+        shutil.copy(shutil.which("bash"), shell)
+        script = tmp_path / "script"
+        script.write_text(
+            'if [ "$1" = child ]; then sleep 300; true; else "$BASH" "$0" child; true; fi\n'
+        )
+        argv = [str(shell), str(script)]
+    parent = subprocess.Popen(argv, start_new_session=True)
     try:
         child = started_child(parent.pid, "child")
         result = safekill("--one", name)

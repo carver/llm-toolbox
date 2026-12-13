@@ -24,11 +24,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from procinfo import Unknown
+from procinfo import Unknown, processes
 from procmatch import (
     UNLISTED,
     clock,
-    elapsed,
     matches,
     none_matched,
     shortened,
@@ -54,17 +53,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        found = matches(args.pattern, args.full)
+        listed = processes()
+        found = matches(args.pattern, args.full, listed)
         if not found:
-            return none_matched(args.pattern, "safeps", args.full)
-        notes = started_by_notes(found)
+            return none_matched(args.pattern, "safeps", args.full, listed)
+        notes = started_by_notes(found, listed)
     except re.error as e:
         parser.error(f"bad pattern {args.pattern!r}: {e}")
     except Unknown as error:
         print(f"safeps: {error}", file=sys.stderr)
         return UNLISTED
     for pid, cmdline in sorted(found.items()):
-        age = elapsed(pid)
+        age = listed[pid].age
         since = "?" if age is None else clock(age)
         shown = shortened(cmdline, args.pattern, args.full)
         print(f"{pid:>7}  {since:>10}  {shown}{notes[pid]}")

@@ -244,3 +244,13 @@ def test_a_listing_that_lacks_an_ancestor_waits_for_nothing() -> None:
     assert result.returncode == 5, result
     assert result.stdout == ""
     assert len(result.stderr.splitlines()) == 1, result.stderr
+
+
+@macos_only("each ps call there is a spawn")
+def test_several_matches_take_one_listing(ps_calls, sleepers) -> None:
+    """A listing is two ps calls."""
+    marker = uuid.uuid4().hex
+    start(sleepers, marker, 300)
+    start(sleepers, marker, 300)
+    assert waitone("-f", marker, "--timeout", "5").returncode == 2
+    assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()

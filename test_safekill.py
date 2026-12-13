@@ -298,3 +298,20 @@ def test_a_listing_that_lacks_an_ancestor_signals_nothing(sleepers) -> None:
     assert len(result.stderr.splitlines()) == 1, result.stderr
     assert "signaled nothing" in result.stderr
     assert proc.poll() is None
+
+
+@macos_only("each ps call there is a spawn")
+def test_several_matches_take_one_listing(ps_calls, sleepers) -> None:
+    """A listing is two ps calls."""
+    marker = uuid.uuid4().hex
+    start(sleepers, marker)
+    start(sleepers, marker)
+    assert safekill("--one", "-f", marker).returncode == 2
+    assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()
+
+
+@macos_only("each ps call there is a spawn")
+def test_a_name_that_matches_nothing_takes_one_listing(ps_calls) -> None:
+    """The listing that found no name is the one searched for command lines."""
+    assert safekill("--all", "t" + uuid.uuid4().hex[:12]).returncode == 1
+    assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()

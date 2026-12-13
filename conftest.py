@@ -13,7 +13,7 @@ On macOS the tests macos-known-failures.txt lists are expected to fail (see
 `pytest_collection_modifyitems`), `linux_only` skips a test everywhere but Linux, and
 `macos_only` everywhere but macOS. `ps_without_the_callers_parent` and `failing_lsof`
 put a broken `ps` or `lsof` first on PATH, for the tests of how the process tools
-fail where those are their only source.
+fail where those are their only source, and `ps_calls` one that logs its calls.
 
 The commit hook runs the suite in a copy of the index outside any git checkout, so a test
 that needs a repository makes its own rather than reading this one's."""
@@ -123,6 +123,20 @@ def ps_without_the_callers_parent(tmp_path, monkeypatch):
         '/bin/ps "$@" | awk -v skip="$grandparent" \'$1 != skip\'\n'
         "exit ${PIPESTATUS[0]}\n",
     )
+
+
+@pytest.fixture
+def ps_calls(tmp_path, monkeypatch):
+    """A `ps` that runs the real one and logs its arguments, a line a call, to the
+    file it returns: a tool's cost there is the ps calls it makes."""
+    log = tmp_path / "ps-calls"
+    tool_first_on_path(
+        tmp_path / "logged-ps",
+        monkeypatch,
+        "ps",
+        f'#!/bin/sh\necho "$*" >>{log}\nexec /bin/ps "$@"\n',
+    )
+    return log
 
 
 @pytest.fixture

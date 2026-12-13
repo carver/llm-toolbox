@@ -74,6 +74,10 @@ import perfpromises
 from cores import span
 from fifo import Holder
 
+UNPINNED = (
+    "Jobs are not pinned to their cores: this system has no CPU affinity, so each"
+    " keeps to its share only through CARGO_BUILD_JOBS."
+)
 LANES = ("normal", "long")
 SLOTS = ("slot", "share")  # a lane's holder, and its sharer
 QUIET_SHARE = 0.5
@@ -1027,9 +1031,10 @@ class Bid:
                 return None
         self.entry.unlink(missing_ok=True)
         holder = Holder.parse(held)
+        unpinned = "" if cores.pinnable() else " (not pinned)"
         note(
             f"heavy: sharing the {self.lane} lane beside {holder.session}'s"
-            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)},"
+            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)}{unpinned},"
             f" {jobs} cargo jobs."
         )
         return Start(self.folder / "share", text, cpus, jobs, SHARE_NICE)
@@ -1221,6 +1226,8 @@ def status():
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"
                 f" {holder.session}{usual(text)}"
             )
+    if not cores.pinnable():
+        lines.append(UNPINNED)
     return "\n".join(lines)
 
 

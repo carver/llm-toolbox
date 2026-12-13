@@ -693,6 +693,7 @@ def test_a_long_and_a_normal_job_starting_together_never_share_cores(box, backgr
         assert status == 0, err
 
 
+@linux_only("taskset: CPU affinity")
 def test_a_long_job_on_too_few_cores_to_split_takes_the_normal_lane(box):
     tmp_path, _, env = box
     seen = tmp_path / "lanes"
@@ -733,6 +734,22 @@ def test_a_command_that_cant_be_run_exits_126(box, target):
     assert done.returncode == 126
     assert done.stderr.count("\n") == 1, done.stderr
     assert target in done.stderr
+
+
+def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(box, background):
+    # Linux pins each job to its cores; macOS can't, so its `cores` are a share.
+    tmp_path, _, env = box
+    command, started, release = blocker(tmp_path, "a")
+    a = background("--", *command, session="s-holder")
+    wait_until(started.exists, "a to start")
+
+    shown = heavy(env, "status")
+    release.touch()
+    finish(a)
+
+    assert shown.returncode == 0, shown.stderr
+    said = shown.stdout.count("not pinned")
+    assert said == (0 if cores.pinnable() else 1), shown.stdout
 
 
 def test_status_shows_how_long_jobs_ran_and_waited_and_the_holders_cores(

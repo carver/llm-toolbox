@@ -306,8 +306,8 @@ def _seconds(etime: str) -> float:
 
 def using(folder: Path) -> dict[int, list[str]]:
     """pid -> the paths inside `folder` that its current folder or open files point
-    at, as real paths, for each process we can read that has any; without /proc, the
-    user's own processes, as `lsof` lists them."""
+    at, as real paths, for each process we can read that has any. Without /proc, only
+    the caller's own user's processes: lsof is run with `-u UID`."""
     prefix = f"{folder.resolve()}/"
     found = {}
     if not LINUX:

@@ -198,8 +198,13 @@ def command_line(pid: int) -> str | None:
 
 
 def running(pid: int) -> bool:
-    """Whether `pid` still runs. A zombie has exited and only waits for its parent to reap it."""
-    status = _status(pid)
+    """Whether `pid` still runs. A zombie has exited and only waits for its parent to
+    reap it. A state that can't be read (a ps that failed) counts as running while the
+    pid exists: only a definite "no such process" or zombie means it's gone."""
+    try:
+        status = procinfo.status(pid)
+    except OSError:
+        return procinfo.exists(pid)
     return status is not None and status.state != procinfo.ZOMBIE
 
 

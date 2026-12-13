@@ -9,7 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from procmatch import LISTED_CHARS, running_in, shortened
+import procinfo
+from procmatch import LISTED_CHARS, running_in, shortened, wait_gone
 
 MAX = LISTED_CHARS + 40  # room for the ellipses and the length note
 
@@ -113,3 +114,24 @@ def test_the_caller_and_its_pipeline_siblings_are_not_listed(tmp_path: Path) -> 
         check=True,
     )
     assert done.stdout.strip() == "[]", done.stdout
+
+
+def test_a_wait_on_a_process_whose_state_cant_be_read_waits_while_it_exists(
+    monkeypatch,
+) -> None:
+    """Only a definite "no such process" or zombie ends a wait: a ps that failed
+    must not read as an exit."""
+
+    def unreadable(pid: int) -> procinfo.Status:
+        raise procinfo.Unknown("ps failed")
+
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        monkeypatch.setattr(procinfo, "status", unreadable)
+        assert not wait_gone(child.pid, 0.3, 0.01)
+        child.kill()
+        child.wait()
+        assert wait_gone(child.pid, 5, 0.01)
+    finally:
+        child.kill()
+        child.wait()

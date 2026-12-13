@@ -445,6 +445,13 @@ def test_busy_counts_the_named_cores_from_two_snapshots():
     assert cores.busy(before, after, [0, 1]) == pytest.approx(40 / 150)
 
 
+def test_without_prctl_die_with_parent_does_nothing(monkeypatch):
+    # macOS's libc has no prctl, so no parent-death signal to ask for.
+    monkeypatch.setattr(heavyqueue.ctypes, "CDLL", lambda *_a, **_k: object())
+
+    heavyqueue.die_with_parent()
+
+
 @linux_only("CPU affinity")
 def test_the_cores_a_process_may_use_are_its_affinity_set():
     assert cores.allowed() == os.sched_getaffinity(0)

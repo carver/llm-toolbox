@@ -1,11 +1,12 @@
 """What the tools know of processes: names, command lines, parents, states, start
 times, and which ones work in a folder.
 
-On Linux each fact is read from /proc. Elsewhere (macOS) it comes from `ps`, run with
-LC_ALL=C: a listing takes two calls, one for the fixed-width columns and one for the
-command lines, since a column that can hold spaces must come last; a single process's
-state takes one `ps -p`. The backend is chosen once, at import, by whether
-/proc/self/stat exists.
+On Linux each fact is read from /proc (_ProcBackend). Elsewhere (macOS) it comes from
+`ps` and `lsof`, run with LC_ALL=C (_PsBackend): a listing takes two calls, one for
+the fixed-width columns and one for the command lines, since a column that can hold
+spaces must come last; a single process's state takes one `ps -p`. The backend is
+chosen once, at import, by whether /proc/self/stat exists, and the functions here
+ask it.
 
 Each process can be read or not: another user's may hide its facts, and any may exit
 mid-read. A fact that can't be read is left out, never guessed, so a caller that
@@ -21,9 +22,6 @@ from typing import NamedTuple
 LINUX = Path("/proc/self/stat").exists()
 PROC = Path("/proc")
 RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
-# Seconds a poll should leave between two status() calls: without /proc each one
-# spawns a ps, about 4 ms of CPU on GitHub's macOS runner.
-STATUS_INTERVAL = 0.0 if LINUX else 1.0
 LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026
 
 
@@ -55,49 +53,9 @@ class Status(NamedTuple):
     age: float  # seconds since it started
 
 
-def _read(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except OSError:
-        return None
-
-
-def _stat_fields(pid: int | str) -> list[bytes] | None:
-    """The stat fields after the name, which is in parentheses and may contain spaces or
-    ")"."""
-    stat = _read(PROC / str(pid) / "stat")
-    return None if stat is None else stat[stat.rindex(b")") + 2 :].split()
-
-
 def processes() -> dict[int, Process]:
     """pid -> Process for every process whose name and command line can be read."""
-    if not LINUX:
-        return parse_listing(
-            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm="),
-            _ps("-ax", "-ww", "-o", "pid=,lstart=,args="),
-        )
-    uptime = float((PROC / "uptime").read_bytes().split()[0])
-    tick = os.sysconf("SC_CLK_TCK")
-    found = {}
-    for entry in PROC.iterdir():
-        if not entry.name.isdigit():
-            continue
-        comm = _read(entry / "comm")
-        cmdline = _read(entry / "cmdline")
-        if comm is None or cmdline is None:
-            continue
-        name = comm.decode(errors="replace").strip()
-        full = (
-            cmdline.replace(b"\0", b" ").decode(errors="replace").strip() or f"[{name}]"
-        )
-        fields = _stat_fields(entry.name)
-        if fields is None:
-            parent = group = age = None
-        else:
-            parent, group = int(fields[1]), int(fields[2])
-            age = max(0.0, uptime - int(fields[19]) / tick)  # stat field 22, starttime
-        found[int(entry.name)] = Process(name, full, parent, group, age)
-    return found
+    return _BACKEND.processes()
 
 
 def exists(pid: int) -> bool:
@@ -121,43 +79,13 @@ def children(pid: int) -> list[int]:
     """`pid`'s children, read for `pid` alone: from its /proc/PID/task/*/children, or
     `pgrep -P PID`, never by comparing every process's parent here, where one broken
     test would make every process a child."""
-    if not LINUX:
-        done = subprocess.run(
-            ["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False
-        )
-        return [int(kid) for kid in done.stdout.split()]
-    found = []
-    for task in (PROC / str(pid) / "task").glob("*/children"):
-        try:
-            found += [int(kid) for kid in task.read_text().split()]
-        except OSError:
-            continue
-    return found
+    return _BACKEND.children(pid)
 
 
 def status(pid: int) -> Status | None:
     """`pid`'s state, or None when there is no such process. Raises OSError when it
-    exists but can't be read (a /proc that hides other users')."""
-    if not LINUX:
-        return parse_status(
-            _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
-        )
-    try:
-        stat = (PROC / str(pid) / "stat").read_bytes()
-        uptime = (PROC / "uptime").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    fields = stat[stat.rindex(b")") + 2 :].split()
-    start = fields[19]  # stat field 22, starttime, in clock ticks since boot
-    age = max(0.0, float(uptime.split()[0]) - int(start) / os.sysconf("SC_CLK_TCK"))
-    state = _state(fields[0].decode())
-    return Status(int(fields[1]), int(fields[2]), state, start.decode(), age)
-
-
-def _state(code: str) -> str:
-    """RUNNING, STOPPED or ZOMBIE, from the state letter /proc/PID/stat or ps's stat
-    column starts with (ps adds flags after it)."""
-    return {"Z": ZOMBIE, "T": STOPPED}.get(code[:1], RUNNING)
+    exists but can't be read (a /proc that hides other users', a ps that failed)."""
+    return _BACKEND.status(pid)
 
 
 def ancestors(
@@ -186,18 +114,169 @@ def inside(folder: Path) -> set[int]:
     """The pids of the processes we can read whose current folder or executable is
     `folder` or inside it, even after that was deleted. Without /proc, only the
     caller's own user's processes: lsof is run with `-u UID`."""
-    folder = folder.resolve()
-    if not LINUX:
+    return _BACKEND.inside(folder.resolve())
+
+
+def using(folder: Path) -> dict[int, list[str]]:
+    """pid -> the paths inside `folder` that its current folder or open files point
+    at, as real paths, for each process we can read that has any. Without /proc, only
+    the caller's own user's processes: lsof is run with `-u UID`."""
+    return _BACKEND.using(folder.resolve())
+
+
+def _state(code: str) -> str:
+    """RUNNING, STOPPED or ZOMBIE, from the state letter /proc/PID/stat or ps's stat
+    column starts with (ps adds flags after it)."""
+    return {"Z": ZOMBIE, "T": STOPPED}.get(code[:1], RUNNING)
+
+
+class _ProcBackend:
+    """Linux: every fact from /proc."""
+
+    status_interval = 0.0  # a status() is two file reads
+
+    def processes(self) -> dict[int, Process]:
+        uptime = float((PROC / "uptime").read_bytes().split()[0])
+        tick = os.sysconf("SC_CLK_TCK")
+        found = {}
+        for entry in PROC.iterdir():
+            if not entry.name.isdigit():
+                continue
+            comm = _read(entry / "comm")
+            cmdline = _read(entry / "cmdline")
+            if comm is None or cmdline is None:
+                continue
+            name = comm.decode(errors="replace").strip()
+            full = (
+                cmdline.replace(b"\0", b" ").decode(errors="replace").strip()
+                or f"[{name}]"
+            )
+            fields = _stat_fields(entry.name)
+            if fields is None:
+                parent = group = age = None
+            else:
+                parent, group = int(fields[1]), int(fields[2])
+                age = max(0.0, uptime - int(fields[19]) / tick)  # field 22, starttime
+            found[int(entry.name)] = Process(name, full, parent, group, age)
+        return found
+
+    def children(self, pid: int) -> list[int]:
+        found = []
+        for task in (PROC / str(pid) / "task").glob("*/children"):
+            try:
+                found += [int(kid) for kid in task.read_text().split()]
+            except OSError:
+                continue
+        return found
+
+    def status(self, pid: int) -> Status | None:
+        try:
+            stat = (PROC / str(pid) / "stat").read_bytes()
+            uptime = (PROC / "uptime").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        fields = stat[stat.rindex(b")") + 2 :].split()
+        start = fields[19]  # stat field 22, starttime, in clock ticks since boot
+        tick = os.sysconf("SC_CLK_TCK")
+        age = max(0.0, float(uptime.split()[0]) - int(start) / tick)
+        state = _state(fields[0].decode())
+        return Status(int(fields[1]), int(fields[2]), state, start.decode(), age)
+
+    def inside(self, folder: Path) -> set[int]:
+        return {
+            int(entry.name)
+            for entry in PROC.iterdir()
+            if entry.name.isdigit()
+            and _any_inside((entry / "cwd", entry / "exe"), folder)
+        }
+
+    def using(self, folder: Path) -> dict[int, list[str]]:
+        prefix = f"{folder}/"
+        found = {}
+        for proc in PROC.iterdir():
+            if not proc.name.isdigit():
+                continue
+            links = [proc / "cwd"]
+            try:
+                links += list((proc / "fd").iterdir())
+            except OSError:
+                pass
+            targets = []
+            for link in links:
+                try:
+                    target = os.readlink(link)
+                except OSError:
+                    continue
+                if target.startswith(prefix):
+                    targets.append(target)
+            if targets:
+                found[int(proc.name)] = targets
+        return found
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _stat_fields(pid: int | str) -> list[bytes] | None:
+    """The stat fields after the name, which is in parentheses and may contain spaces or
+    ")"."""
+    stat = _read(PROC / str(pid) / "stat")
+    return None if stat is None else stat[stat.rindex(b")") + 2 :].split()
+
+
+def _any_inside(links: Iterable[Path], folder: Path) -> bool:
+    for link in links:
+        try:
+            target = os.readlink(link)
+        except OSError:  # another user's, exited mid-scan, or a kernel thread
+            continue
+        if Path(target.removesuffix(" (deleted)")).is_relative_to(folder):
+            return True
+    return False
+
+
+class _PsBackend:
+    """Without /proc (macOS): ps and lsof, in the C locale."""
+
+    # Each status() spawns a ps, about 4 ms of CPU on GitHub's macOS runner, so a poll
+    # leaves this many seconds between two.
+    status_interval = 1.0
+
+    def processes(self) -> dict[int, Process]:
+        return parse_listing(
+            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm="),
+            _ps("-ax", "-ww", "-o", "pid=,lstart=,args="),
+        )
+
+    def children(self, pid: int) -> list[int]:
+        done = subprocess.run(
+            ["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False
+        )
+        return [int(kid) for kid in done.stdout.split()]
+
+    def status(self, pid: int) -> Status | None:
+        return parse_status(
+            _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
+        )
+
+    def inside(self, folder: Path) -> set[int]:
         return {
             pid
             for pid, paths in _lsof("-u", str(os.getuid()), "-d", "cwd,txt").items()
             if any(Path(path).is_relative_to(folder) for path in paths)
         }
-    return {
-        int(entry.name)
-        for entry in PROC.iterdir()
-        if entry.name.isdigit() and _any_inside((entry / "cwd", entry / "exe"), folder)
-    }
+
+    def using(self, folder: Path) -> dict[int, list[str]]:
+        prefix = f"{folder}/"
+        found = {}
+        for pid, paths in _lsof("-u", str(os.getuid()), files=True).items():
+            if inside := [path for path in paths if path.startswith(prefix)]:
+                found[pid] = inside
+        return found
 
 
 def _ps(*args: str) -> str:
@@ -304,38 +383,6 @@ def _seconds(etime: str) -> float:
     return float(seconds + _number(days or "0") * 86400)
 
 
-def using(folder: Path) -> dict[int, list[str]]:
-    """pid -> the paths inside `folder` that its current folder or open files point
-    at, as real paths, for each process we can read that has any. Without /proc, only
-    the caller's own user's processes: lsof is run with `-u UID`."""
-    prefix = f"{folder.resolve()}/"
-    found = {}
-    if not LINUX:
-        for pid, paths in _lsof("-u", str(os.getuid()), files=True).items():
-            if inside := [path for path in paths if path.startswith(prefix)]:
-                found[pid] = inside
-        return found
-    for proc in PROC.iterdir():
-        if not proc.name.isdigit():
-            continue
-        links = [proc / "cwd"]
-        try:
-            links += list((proc / "fd").iterdir())
-        except OSError:
-            pass
-        targets = []
-        for link in links:
-            try:
-                target = os.readlink(link)
-            except OSError:
-                continue
-            if target.startswith(prefix):
-                targets.append(target)
-        if targets:
-            found[int(proc.name)] = targets
-    return found
-
-
 def _lsof(*args: str, files: bool = False) -> dict[int, list[str]]:
     """`lsof -w -a ARGS -Fpfn`, parsed (parse_lsof), without lsof itself, which lists
     its own folder, inherited from the caller. Any failure raises Unknown, since a
@@ -381,12 +428,6 @@ def parse_lsof(text: str, files: bool = False) -> dict[int, list[str]]:
     return found
 
 
-def _any_inside(links: Iterable[Path], folder: Path) -> bool:
-    for link in links:
-        try:
-            target = os.readlink(link)
-        except OSError:  # another user's, exited mid-scan, or a kernel thread
-            continue
-        if Path(target.removesuffix(" (deleted)")).is_relative_to(folder):
-            return True
-    return False
+_BACKEND = _ProcBackend() if LINUX else _PsBackend()
+# Seconds a poll should leave between two status() calls.
+STATUS_INTERVAL = _BACKEND.status_interval

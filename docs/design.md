@@ -280,6 +280,9 @@ check and heavy-bench all failed there.
   needs one to itself. The owner's call ("skip the speed line in heavy for now"):
   `measure()` reads that system as an unknown factor with no problem, so no line or
   note on any run, and no after-exit child starts. `machine-speed` stays Linux-only.
+- `stop_group` takes EPERM from killpg as it takes ESRCH: macOS answers EPERM for a
+  group whose processes have all exited and wait to be reaped, as right after the
+  SIGTERM. Uncaught, it failed different stop tests on each macOS run, by timing.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

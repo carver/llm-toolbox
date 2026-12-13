@@ -149,8 +149,12 @@ PR_SET_PDEATHSIG = (
 
 def die_with_parent():
     """In a child, before it runs its command (Popen's preexec_fn): get SIGTERM should
-    the process that started it die, even by SIGKILL."""
-    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    the process that started it die, even by SIGKILL. Where libc has no prctl, as on
+    macOS, which has no such signal, it does nothing: a job whose heavy is killed by
+    SIGKILL there runs on, while any other stop still stops it through heavy."""
+    prctl = getattr(ctypes.CDLL(None, use_errno=True), "prctl", None)
+    if prctl is not None:
+        prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
 def stop_group(proc, wait=None):

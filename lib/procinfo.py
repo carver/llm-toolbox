@@ -99,12 +99,15 @@ def exists(pid: int) -> bool:
     """Whether there is a process `pid`: one system call, where status() may spawn a
     ps. A zombie exists on Linux, not on macOS, whose getpgid skips zombies; a caller
     that must tell asks status(). Asked with getpgid rather than `kill -0`, which a
-    test's signal_guard_testing.py would refuse once the pid is gone."""
+    test's signal_guard_testing.py would refuse once the pid is gone. Never pid 0 or
+    below, whose getpgid would ask after the caller's own group or none."""
+    if pid <= 0:
+        return False
     try:
         os.getpgid(pid)
     except PermissionError:  # another session's, where a system hides it
         return True
-    except OSError:  # no such process, or no such pid (a negative one)
+    except (OSError, OverflowError):  # no such process, or a pid past the C type
         return False
     return True
 

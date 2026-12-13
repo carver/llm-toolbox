@@ -312,3 +312,9 @@ def test_a_process_with_a_file_open_in_a_folder_is_using_it(tmp_path: Path) -> N
     finally:
         process.kill()
         process.wait()
+
+
+def test_pid_0_and_a_pid_too_big_for_the_system_name_no_process() -> None:
+    """getpgid(0) is the caller's own group, and a pid past the C type overflows."""
+    assert not procinfo.exists(0)
+    assert not procinfo.exists(2**80)

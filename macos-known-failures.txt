@@ -100,14 +100,14 @@ test_heavy.py::test_a_history_file_that_cant_be_read_counts_as_none[[]]
 test_heavy.py::test_a_history_file_that_cant_be_read_counts_as_none[{"version": 1, "commands": []}]
 test_heavy.py::test_a_history_file_that_cant_be_read_counts_as_none[{not json]
 test_heavy.py::test_a_job_still_waiting_counts_in_p90_and_max_before_any_job_starts
-test_heavy.py::test_a_killed_waiter_doesnt_hold_up_the_queue
+test_heavy.py::test_a_killed_waiter_doesnt_hold_up_the_queue # flaky: passes when the waiter is seen queued before it calls its holder gone
 test_heavy.py::test_a_long_wait_still_under_way_raises_p90_and_max
-test_heavy.py::test_a_quick_job_at_the_head_starts_at_the_first_quiet_sample
+test_heavy.py::test_a_quick_job_at_the_head_starts_at_the_first_quiet_sample # flaky: passes when the waiter is seen queued before it calls its holder gone
 test_heavy.py::test_a_quick_job_never_runs_beside_an_alone_holder
 test_heavy.py::test_a_quick_job_on_busier_cores_goes_ahead_of_every_ordinary_waiter
 test_heavy.py::test_a_quick_job_on_quiet_cores_runs_at_once_beside_the_holder[0.2-extra0]
 test_heavy.py::test_a_quick_job_on_quiet_cores_runs_at_once_beside_the_holder[0.4-extra1]
-test_heavy.py::test_a_record_says_when_the_job_joined_started_and_ended
+test_heavy.py::test_a_record_says_when_the_job_joined_started_and_ended # flaky: passes when the waiter is seen queued before it calls its holder gone
 test_heavy.py::test_a_run_that_fails_leaves_no_history
 test_heavy.py::test_a_slot_says_when_its_job_started_not_when_it_joined
 test_heavy.py::test_a_waiter_whose_join_time_cant_be_read_counts_but_has_no_age

@@ -22,6 +22,7 @@ from conftest import macos_only, started_child
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
+from procmatch import running
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "safekill"
 GUARD = Path(__file__).resolve().parent / "signal_guard_testing.py"
@@ -252,11 +253,6 @@ def test_a_shell_and_its_child_are_told_apart_in_the_refusal(shell_and_child) ->
     assert f"(started by {shell})" in child_line
     assert "^" in result.stderr and "bgrun" in result.stderr
     assert running(child) and running(shell)
-
-
-def running(pid: int) -> bool:
-    status = procinfo.status(pid)
-    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def test_without_f_a_parent_and_child_are_marked_but_not_told_to_anchor(

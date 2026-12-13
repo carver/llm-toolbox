@@ -338,6 +338,9 @@ def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 
 
+# `lsof -a -u UID -d cwd,txt -Fpfn` as the runner printed it for two processes, with
+# its $TMPDIR shortened to /private/var/folders/jn/T; the last line, a mapped
+# lib.dylib, is constructed.
 LSOF = """\
 p1949
 fcwd
@@ -393,6 +396,7 @@ def test_children_are_this_processs_own_and_not_its_grandchildren() -> None:
 def test_lsof_with_files_gives_the_folder_and_the_open_files_not_the_executable() -> (
     None
 ):
+    # Constructed: two open files, as lsof without -d lists them.
     text = LSOF + "f3\nn/private/var/folders/jn/T/held.txt\nf255\nn/dev/null\n"
     assert procinfo.parse_lsof(text, files=True)[1956] == [
         "/private/var/folders/jn/T/tmp2sutc0q_/gone",

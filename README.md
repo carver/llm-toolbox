@@ -126,8 +126,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   Linux names it for the script, and names run to 16 characters, not 15. A
   command line shows a newline, tab or non-ASCII byte as `ps` escapes it
   (`\012`, `M-...`), and a pattern must match that. When `ps` fails, prints a
-  line that doesn't parse (a process name holding a newline makes one), or
-  lists one of the caller's ancestors twice or not at all, which they must
+  line that doesn't parse (a process name holding a newline makes one), lists
+  a process twice, or misses one of the caller's ancestors, which they must
   spare, they act on nothing and exit 5.
 - **bgrun**: `bgrun -o LOG -- CMD` starts CMD in the background, in its own
   session with stdin from /dev/null and its output in LOG, and prints CMD's

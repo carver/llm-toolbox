@@ -1185,7 +1185,8 @@ class Waiter:
 
 def status():
     """Each lane's cores and how busy they are, its holder and sharer, and its waiters
-    in order, with each one's usual cores when its history has them."""
+    in order, with each one's usual cores when its history has them; last, where the
+    system can't pin, a line saying the jobs aren't pinned."""
     cpus = sorted(cores.allowed())
     parts = split(cpus)
     history = heavyhistory.History(base())

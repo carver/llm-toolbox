@@ -12,8 +12,6 @@
 # cause its run on macOS met.
 
 ## procmatch backend: lib/procmatch.py, and the tools and test helpers that find processes, read /proc
-test_agent_commit_gate.py::test_a_check_that_needs_no_queue_passes_while_the_lane_is_held
-test_agent_commit_gate.py::test_a_check_whose_queued_work_takes_seconds_runs_beside_a_holder_on_quiet_cores
 
 ## fifo start times: lib/fifo.py tells a live holder by its start time in /proc/PID/stat, as do test helpers the port must move too: test_fifo.py's state(), test_wt_ship.py's start_time()
 test_fifo.py::test_a_front_entry_goes_ahead_of_ordinary_ones_after_earlier_front_ones
@@ -62,8 +60,10 @@ test_agent_commit_gate.py::test_a_check_that_changes_whats_staged_refuses_the_co
 test_agent_commit_gate.py::test_a_check_that_dirties_the_work_tree_is_not_remembered
 test_agent_commit_gate.py::test_a_check_that_fails_as_the_oom_killer_acts_says_to_run_it_again
 test_agent_commit_gate.py::test_a_check_that_fails_outside_the_queue_is_refused_without_queueing
+test_agent_commit_gate.py::test_a_check_that_needs_no_queue_passes_while_the_lane_is_held
 test_agent_commit_gate.py::test_a_check_that_restages_is_recorded_as_refused_with_the_tree_it_checked
 test_agent_commit_gate.py::test_a_check_that_writes_no_timings_keeps_its_pass_line
+test_agent_commit_gate.py::test_a_check_whose_queued_work_takes_seconds_runs_beside_a_holder_on_quiet_cores
 test_agent_commit_gate.py::test_a_checks_perf_promise_note_goes_in_its_pass_line
 test_agent_commit_gate.py::test_a_checks_timings_are_capped_and_their_names_cut
 test_agent_commit_gate.py::test_a_checks_timings_show_in_its_pass_line

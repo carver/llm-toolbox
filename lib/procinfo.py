@@ -87,6 +87,38 @@ def processes() -> dict[int, Process]:
     return found
 
 
+def exists(pid: int) -> bool:
+    """Whether there is a process `pid`: one system call, where status() may spawn a
+    ps. A zombie exists on Linux, not on macOS, whose getpgid skips zombies; a caller
+    that must tell asks status(). Asked with getpgid rather than `kill -0`, which a
+    test's signal_guard_testing.py would refuse once the pid is gone."""
+    try:
+        os.getpgid(pid)
+    except PermissionError:  # another session's, where a system hides it
+        return True
+    except OSError:  # no such process, or no such pid (a negative one)
+        return False
+    return True
+
+
+def children(pid: int) -> list[int]:
+    """`pid`'s children, read for `pid` alone: from its /proc/PID/task/*/children, or
+    `pgrep -P PID`, never by comparing every process's parent here, where one broken
+    test would make every process a child."""
+    if not LINUX:
+        done = subprocess.run(
+            ["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False
+        )
+        return [int(kid) for kid in done.stdout.split()]
+    found = []
+    for task in (PROC / str(pid) / "task").glob("*/children"):
+        try:
+            found += [int(kid) for kid in task.read_text().split()]
+        except OSError:
+            continue
+    return found
+
+
 def status(pid: int) -> Status | None:
     """`pid`'s state, or None when there is no such process. Raises OSError when it
     exists but can't be read (a /proc that hides other users')."""

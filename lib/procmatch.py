@@ -81,11 +81,12 @@ def processes() -> dict[int, tuple[str, str]]:
     return {pid: (p.name, p.cmdline) for pid, p in procinfo.processes().items()}
 
 
-def matches(pattern: str, full: bool) -> dict[int, str]:
-    """pid -> command line of every match: exact name, or with `full` a regex
-    over the command line. Never the caller or its ancestors."""
+def matches(
+    pattern: str, full: bool, listed: dict[int, procinfo.Process]
+) -> dict[int, str]:
+    """pid -> command line of every match in `listed`: exact name, or with `full` a
+    regex over the command line. Never the caller or its ancestors."""
     regex = re.compile(pattern) if full else None
-    listed = procinfo.processes()
     skip = procinfo.ancestors(os.getpid(), listed)
     return {
         pid: process.cmdline
@@ -95,12 +96,13 @@ def matches(pattern: str, full: bool) -> dict[int, str]:
     }
 
 
-def started_by_notes(found: dict[int, str]) -> dict[int, str]:
+def started_by_notes(
+    found: dict[int, str], listed: dict[int, procinfo.Process]
+) -> dict[int, str]:
     """pid -> "  (started by PID)" for each match that another match started, directly
-    or further up its tree, naming the nearest; "" for the rest. The usual case is a job
-    and the wrapper shell that launched it, `bash -c "... job ..."`, whose own command
-    line matches too."""
-    listed = procinfo.processes()
+    or further up its tree in `listed`, naming the nearest; "" for the rest. The usual
+    case is a job and the wrapper shell that launched it, `bash -c "... job ..."`,
+    whose own command line matches too."""
     notes = {}
     for pid in found:
         starter = next((p for p in parents(pid, listed) if p in found), None)
@@ -127,14 +129,16 @@ def shortened(cmdline: str, pattern: str, full: bool) -> str:
     return cmdline[:LISTED_HEAD] + gap + cmdline[start:end] + note
 
 
-def none_matched(pattern: str, prog: str, full: bool) -> int:
-    """Says nothing matched, on stderr, and returns the exit status for it. A name that
-    matches nothing but would match command lines with -f gets those listed: a common
-    slip is passing a command line without -f."""
+def none_matched(
+    pattern: str, prog: str, full: bool, listed: dict[int, procinfo.Process]
+) -> int:
+    """Says nothing in `listed` matched, on stderr, and returns the exit status for it.
+    A name that matches nothing but would match command lines with -f gets those
+    listed: a common slip is passing a command line without -f."""
     print(f"{prog}: no process matches {pattern!r}", file=sys.stderr)
     if not full:
         try:
-            would = matches(pattern, full=True)
+            would = matches(pattern, True, listed)
         except re.error:
             would = {}
         if would:
@@ -149,17 +153,18 @@ def none_matched(pattern: str, prog: str, full: bool) -> int:
 
 
 def exactly_one(pattern: str, full: bool, prog: str) -> tuple[int, str] | int:
-    """The single match as (pid, command line), or, after explaining on
-    stderr, the exit status for none (NONE_MATCHED) or several (SEVERAL_MATCHED)."""
-    found = matches(pattern, full)
+    """The single match as (pid, command line), from one listing, or, after explaining
+    on stderr, the exit status for none (NONE_MATCHED) or several (SEVERAL_MATCHED)."""
+    listed = procinfo.processes()
+    found = matches(pattern, full, listed)
     if not found:
-        return none_matched(pattern, prog, full)
+        return none_matched(pattern, prog, full, listed)
     if len(found) > 1:
         print(
             f"{prog}: {len(found)} processes match {pattern!r}; acted on none:",
             file=sys.stderr,
         )
-        notes = started_by_notes(found)
+        notes = started_by_notes(found, listed)
         for pid, cmdline in sorted(found.items()):
             print(
                 f"  {pid}  {shortened(cmdline, pattern, full)}{notes[pid]}",

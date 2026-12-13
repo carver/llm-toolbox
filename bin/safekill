@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from procinfo import Unknown
+from procinfo import Unknown, processes
 from procmatch import UNLISTED, exactly_one, matches, none_matched, shortened, wait_gone
 
 FAILED = 3
@@ -102,9 +102,10 @@ def targets(args: argparse.Namespace) -> dict[int, str] | int:
         pid, cmdline = found
         pids = {pid: cmdline}
     else:
-        pids = matches(args.pattern, args.full)
+        listed = processes()
+        pids = matches(args.pattern, args.full, listed)
         if not pids:
-            return none_matched(args.pattern, "safekill", args.full)
+            return none_matched(args.pattern, "safekill", args.full, listed)
     return {
         pid: shortened(cmdline, args.pattern, args.full)
         for pid, cmdline in pids.items()

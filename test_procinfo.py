@@ -49,6 +49,15 @@ def test_the_listing_holds_a_child_with_its_command_line_parent_and_group(
     assert listed.name
 
 
+def test_the_listing_ages_a_process_from_its_start(child) -> None:
+    started = time.monotonic()
+    wait_for(lambda: procinfo.processes()[child.pid].age >= 1, "a second to pass", 5)
+    listed = procinfo.processes()
+    # macOS's ps tells the age in whole seconds.
+    assert listed[child.pid].age <= time.monotonic() - started + 1.5
+    assert listed[os.getpid()].age >= listed[child.pid].age
+
+
 def test_the_listing_holds_this_process_with_its_parent_and_group() -> None:
     listed = procinfo.processes()[os.getpid()]
     assert listed.parent == os.getppid()
@@ -140,93 +149,198 @@ def test_a_hashbang_script_is_named_for_itself_on_linux_and_its_interpreter_else
         process.wait()
 
 
-# The parsers of ps's output, on text GitHub's macOS runner printed (2026-12-13).
+# The parsers of ps's output. FIELDS and ARGS are lines GitHub's macOS runner printed
+# (2026-12-13) for `ps -ax -o pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm=` and
+# `ps -ax -ww -o pid=,lstart=,args=`, with the padding ps put after a name; lines a
+# test builds itself are marked as constructed where they are.
 
-FIELDS = """\
-    1     0     1 Ss   launchd         
- 1942  1941  1006 S    Python          
- 1949  1942  1949 S<s  my sleep        
- 1950  1942  1950 S<s  a) b            
- 1955  1942  1955 Z<   true            
- 1964  1963  1963 S<   sleep           
- 1966  1942  1006 R    ps              
-"""
-ARGS = """\
-    1 /sbin/launchd
- 1942 /opt/homebrew/Cellar/python@3.15/3.15.2/bin/Python -u probe.py
- 1949 /var/folders/jn/T/tmp2sutc0q_/my sleep 60
- 1950 /var/folders/jn/T/tmp2sutc0q_/a) b 60
- 1952 /opt/homebrew/bin/Python -c import time; time.sleep(60) a\\012b\\011c
- 1955 <defunct>
- 1964 (sleep)
-"""
+PY = (
+    "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15"
+    "/Resources/Python.app/Contents/MacOS/Python"
+)
+TMP = "/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpqt_uq6r1"
+FIELDS = (
+    "    1     0     1 Ss   02:15 Sun Dec 13 23:33:24 2026     launchd         \n"
+    " 1788  1538  1001 S<   00:02 Sun Dec 13 23:35:37 2026     bash            \n"
+    " 1789  1788  1001 S<   00:02 Sun Dec 13 23:35:37 2026     Python          \n"
+    " 1790  1789  1001 S<   00:01 Sun Dec 13 23:35:38 2026     my sleep        \n"
+    " 1791  1789  1001 S<   00:01 Sun Dec 13 23:35:38 2026     a) b            \n"
+    " 1792  1789  1001 S<   00:01 Sun Dec 13 23:35:38 2026     Python          \n"
+    " 1793  1789  1001 T<   00:01 Sun Dec 13 23:35:38 2026     sleep           \n"
+    " 1794  1789  1001 Z<   00:01 Sun Dec 13 23:35:38 2026     true            \n"
+    " 1846  1789  1001 R<   00:00 Sun Dec 13 23:35:39 2026     ps              \n"
+)
+ARGS = (
+    "    1 Sun Dec 13 23:33:24 2026     /sbin/launchd\n"
+    " 1788 Sun Dec 13 23:35:37 2026     /bin/bash -e"
+    " /Users/runner/work/_temp/fe9b151c-192b-4491-af28-f8beb7b35161.sh\n"
+    f" 1789 Sun Dec 13 23:35:37 2026     {PY} -u probe_macos.py\n"
+    f" 1790 Sun Dec 13 23:35:38 2026     {TMP}/my sleep 60\n"
+    f" 1791 Sun Dec 13 23:35:38 2026     {TMP}/a) b 60\n"
+    f" 1792 Sun Dec 13 23:35:38 2026     {PY} -c import time; time.sleep(60)"
+    " a\\012b\\011c\n"
+    " 1793 Sun Dec 13 23:35:38 2026     /bin/sleep 60\n"
+    " 1794 Sun Dec 13 23:35:38 2026     <defunct>\n"
+    " 1847 Sun Dec 13 23:35:39 2026     ps -ax -ww -o pid=,lstart=,args=\n"
+)
 
 
 def test_a_listing_reads_names_with_spaces_and_parentheses() -> None:
     listed = procinfo.parse_listing(FIELDS, ARGS)
-    assert listed[1949] == procinfo.Process(
-        "my sleep", "/var/folders/jn/T/tmp2sutc0q_/my sleep 60", 1942, 1949
+    assert listed[1790] == procinfo.Process(
+        "my sleep", f"{TMP}/my sleep 60", 1789, 1001, 1.0
     )
-    assert listed[1950].name == "a) b"
-    assert listed[1] == procinfo.Process("launchd", "/sbin/launchd", 0, 1)
+    assert listed[1791].name == "a) b"
+    assert listed[1] == procinfo.Process("launchd", "/sbin/launchd", 0, 1, 135.0)
 
 
 def test_a_listing_holds_only_the_processes_both_calls_saw() -> None:
-    """1952 started after the first call, and 1966 is that call's own ps, gone by the
-    second."""
+    """1846 is the first call's own ps, gone by the second, and 1847 the second's."""
     assert sorted(procinfo.parse_listing(FIELDS, ARGS)) == [
         1,
-        1942,
-        1949,
-        1950,
-        1955,
-        1964,
+        1788,
+        1789,
+        1790,
+        1791,
+        1792,
+        1793,
+        1794,
     ]
+
+
+def test_a_pid_reused_between_the_two_calls_is_left_out() -> None:
+    """Constructed: 1790's second line has another start, as a new process given the
+    same pid would."""
+    reused = ARGS.replace(
+        " 1790 Sun Dec 13 23:35:38 2026", " 1790 Sun Dec 13 23:35:41 2026"
+    )
+    listed = procinfo.parse_listing(FIELDS, reused)
+    assert 1790 not in listed
+    assert listed[1791].name == "a) b"
 
 
 def test_a_zombie_or_a_process_whose_arguments_ps_cant_read_has_its_name_bracketed() -> (
     None
 ):
-    listed = procinfo.parse_listing(FIELDS, ARGS)
-    assert listed[1955].cmdline == "[true]"
+    """The second process is constructed: on the runner ps showed every process's
+    arguments, other users' included, but prints `(NAME)` for one it can't read."""
+    fields = (
+        FIELDS + " 1964  1963  1963 S<   00:03 Sun Dec 13 23:35:36 2026     sleep\n"
+    )
+    args = ARGS + " 1964 Sun Dec 13 23:35:36 2026     (sleep)\n"
+    listed = procinfo.parse_listing(fields, args)
+    assert listed[1794].cmdline == "[true]"
     assert listed[1964].cmdline == "[sleep]"
 
 
 def test_an_escaped_newline_stays_on_the_command_line_as_ps_wrote_it() -> None:
-    fields = " 1952  1942  1952 S<s  Python          \n"
-    listed = procinfo.parse_listing(fields, ARGS)
-    assert listed[1952].cmdline.endswith("time.sleep(60) a\\012b\\011c")
+    listed = procinfo.parse_listing(FIELDS, ARGS)
+    assert listed[1792].cmdline.endswith("time.sleep(60) a\\012b\\011c")
 
 
 def test_a_long_command_line_is_read_whole() -> None:
-    fields = " 1951  1942  1951 S<s  Python          \n"
-    args = " 1951 /opt/homebrew/bin/Python -c pass " + "L" * 6000 + "TAIL\n"
+    """Constructed: the runner's ps printed a 6000-character argument whole, but the
+    test builds its own line rather than hold that one."""
+    fields = " 1951  1789  1001 S<   00:01 Sun Dec 13 23:35:38 2026     Python\n"
+    args = f" 1951 Sun Dec 13 23:35:38 2026     {PY} -c pass {'L' * 6000}TAIL\n"
     assert procinfo.parse_listing(fields, args)[1951].cmdline.endswith(
         "L" * 6000 + "TAIL"
     )
 
 
 def test_a_status_reads_state_start_and_age() -> None:
+    """The first two as the runner printed them; the third, with days, constructed."""
     zombie = procinfo.parse_status(
-        " 1942  1955 Z<   00:05 Sun Dec 13 22:18:45 2026    \n"
+        " 1924  1008 Z<   00:01 Sun Dec 13 23:34:18 2026    \n"
     )
     assert zombie == procinfo.Status(
-        1942, 1955, procinfo.ZOMBIE, "Sun Dec 13 22:18:45 2026", 5.0
+        1924, 1008, procinfo.ZOMBIE, "Sun Dec 13 23:34:18 2026", 1.0
     )
     stopped = procinfo.parse_status(
-        " 1942  1954 T<s  1-02:03:04 Sun Dec 13 22:18:45 2026\n"
+        " 1789  1001 T<   00:01 Sun Dec 13 23:35:38 2026    \n"
     )
     assert stopped.state == procinfo.STOPPED
-    assert stopped.age == 86400 + 2 * 3600 + 3 * 60 + 4
-    assert (
-        procinfo.parse_status(" 1 1 Ss 01:02:03 Sun Dec 13 22:18:45 2026").age == 3723
+    old = procinfo.parse_status(" 1 1 Ss 1-02:03:04 Sun Dec 13 22:18:45 2026")
+    assert old.age == 86400 + 2 * 3600 + 3 * 60 + 4
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        " 1790  17x9  1001 S<   00:01 Sun Dec 13 23:35:38 2026     my sleep\n",
+        " 1790  1789  1001 S<   0x:01 Sun Dec 13 23:35:38 2026     my sleep\n",
+        " 1790  1789  1001 S<   00:01 Sun Dec 13\n",
+        "garbage\n",
+    ],
+)
+def test_a_listing_line_that_doesnt_parse_is_unknown(line: str) -> None:
+    """Constructed lines: a ps column that isn't what it should be can't say which
+    processes to spare, so it fails rather than drop or misread the process."""
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(FIELDS + line, ARGS)
+
+
+def test_an_arguments_line_that_doesnt_parse_is_unknown() -> None:
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(
+            FIELDS, ARGS + "x1790 Sun Dec 13 23:35:38 2026     sleep\n"
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        " 1789  10x1 T<   00:01 Sun Dec 13 23:35:38 2026\n",
+        " 1789  1001 T<   00:0: Sun Dec 13 23:35:38 2026\n",
+        " 1789  1001 T<\n",
+    ],
+)
+def test_a_status_that_doesnt_parse_is_unknown(text: str) -> None:
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_status(text)
+
+
+def test_a_name_holding_a_newline_and_fields_is_unknown() -> None:
+    """ps prints ucomm as it is: on the runner an executable named
+    `a\\n4242 1 1 S 1 x` gave its line, ending in `a`, then the line `4242 1 1 S 1 x`
+    (captured from a listing without lstart; with it, the first line was as here).
+    Sixteen characters can't forge a whole line with lstart in it."""
+    forged = (
+        " 1949  1924  1949 S<s  00:01 Sun Dec 13 23:34:17 2026     a\n4242 1 1 S 1 x\n"
     )
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(FIELDS + forged, ARGS)
+
+
+@pytest.mark.parametrize("listing", ["fields", "args"])
+def test_a_pid_listed_twice_is_unknown(listing: str) -> None:
+    """Constructed: a second line for this test's parent, 1789, as a forged one would
+    give it, with parent 1 to end the walk early."""
+    fields, args = FIELDS, ARGS
+    if listing == "fields":
+        fields += " 1789     1     1 S<   00:02 Sun Dec 13 23:35:37 2026     Python\n"
+    else:
+        args += " 1789 Sun Dec 13 23:35:37 2026     /bin/sh\n"
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(fields, args)
+
+
+def test_a_strict_walk_of_a_listing_that_lacks_a_link_is_unknown() -> None:
+    """The runner's listing lacks 1788's parent, 1538: it held only what the probe
+    printed. A walk that isn't strict ends there, as Linux's does."""
+    listed = procinfo.parse_listing(FIELDS, ARGS)
+    with pytest.raises(procinfo.Unknown):
+        procinfo.ancestors(1790, listed, strict=True)
+    assert procinfo.ancestors(1790, listed, strict=False) == {1790, 1789, 1788, 1538}
 
 
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 
 
+# `lsof -a -u UID -d cwd,txt -Fpfn` as the runner printed it for two processes, with
+# its $TMPDIR shortened to /private/var/folders/jn/T; the last line, a mapped
+# lib.dylib, is constructed.
 LSOF = """\
 p1949
 fcwd
@@ -277,3 +391,34 @@ def test_children_are_this_processs_own_and_not_its_grandchildren() -> None:
     finally:
         os.killpg(shell.pid, signal.SIGKILL)
         shell.wait()
+
+
+def test_lsof_with_files_gives_the_folder_and_the_open_files_not_the_executable() -> (
+    None
+):
+    # Constructed: two open files, as lsof without -d lists them.
+    text = LSOF + "f3\nn/private/var/folders/jn/T/held.txt\nf255\nn/dev/null\n"
+    assert procinfo.parse_lsof(text, files=True)[1956] == [
+        "/private/var/folders/jn/T/tmp2sutc0q_/gone",
+        "/private/var/folders/jn/T/held.txt",
+        "/dev/null",
+    ]
+
+
+def test_a_process_with_a_file_open_in_a_folder_is_using_it(tmp_path: Path) -> None:
+    held = tmp_path / "tree" / "held.txt"
+    held.parent.mkdir()
+    with held.open("w") as output:
+        process = subprocess.Popen(["sleep", "30"], stdout=output, cwd=tmp_path)
+    try:
+        wait_for(lambda: process.pid in procinfo.using(tmp_path / "tree"), "the sleep")
+        assert procinfo.using(tmp_path / "tree")[process.pid] == [str(held.resolve())]
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_pid_0_and_a_pid_too_big_for_the_system_name_no_process() -> None:
+    """getpgid(0) is the caller's own group, and a pid past the C type overflows."""
+    assert not procinfo.exists(0)
+    assert not procinfo.exists(2**80)

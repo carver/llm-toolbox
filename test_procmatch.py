@@ -8,6 +8,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
+from conftest import macos_only
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
 from procmatch import LISTED_CHARS, running_in, shortened, wait_gone
@@ -135,3 +139,10 @@ def test_a_wait_on_a_process_whose_state_cant_be_read_waits_while_it_exists(
     finally:
         child.kill()
         child.wait()
+
+
+@macos_only("lsof is where running_in looks there")
+@pytest.mark.usefixtures("failing_lsof")
+def test_an_lsof_that_fails_after_printing_some_processes_is_unknown(tmp_path) -> None:
+    with pytest.raises(procinfo.Unknown):
+        running_in(tmp_path)

@@ -20,8 +20,8 @@ Environment:
 
 Exit status: 0 the process exited (or had already exited, with --pid),
 1 nothing matched, 2 several matched (listed, waited for none),
-4 still running at --timeout, 5 the processes couldn't be listed well enough
-to tell the caller's ancestors (macOS). The process's own exit status is not
+4 still running at --timeout, 5 ps failed (macOS; with a pattern, also when its
+listing can't tell the caller's ancestors). The process's own exit status is not
 available, since it is not our child.
 """
 

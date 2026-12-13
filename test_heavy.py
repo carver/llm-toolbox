@@ -515,6 +515,57 @@ def test_without_affinity_every_core_may_be_used_and_nothing_is_pinned(monkeypat
     assert cores.pin({0}) is False
 
 
+def test_stopping_a_group_whose_processes_all_exited_returns_their_status(
+    monkeypatch,
+):
+    # macOS's killpg answers EPERM, not ESRCH, for a group whose processes have all
+    # exited and wait to be reaped, as right after the SIGTERM; only macOS can
+    # produce one, so here killpg says it.
+    proc = subprocess.Popen(["sh", "-c", "exit 3"], process_group=0)
+    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)  # exited, not reaped
+
+    def refused(_pgid, _signum):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(heavyqueue.os, "killpg", refused)
+
+    assert heavyqueue.stop_group(proc) == 3
+
+
+def test_a_group_that_ends_within_the_grace_after_refusing_returns_its_status(
+    monkeypatch,
+):
+    # macOS's killpg answers EPERM too while the group's last processes are exiting
+    # and not yet zombies, which no wait can see yet; here killpg says it.
+    proc = subprocess.Popen(["sh", "-c", "sleep 0.2; exit 3"], process_group=0)
+
+    def refused(_pgid, _signum):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(heavyqueue.os, "killpg", refused)
+    monkeypatch.setenv("HEAVY_GRACE", "3")
+
+    assert heavyqueue.stop_group(proc) == 3
+
+
+def test_a_live_group_that_refuses_the_stop_says_so(monkeypatch):
+    # On Linux EPERM means every process in the group refused the signal (a setuid
+    # group, a sudo'd command): the job runs on, so stopping it failed.
+    proc = subprocess.Popen(["sleep", "10"], process_group=0)
+
+    def refused(_pgid, _signum):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(heavyqueue.os, "killpg", refused)
+    monkeypatch.setenv("HEAVY_GRACE", "0.2")
+    try:
+        with pytest.raises(PermissionError):
+            heavyqueue.stop_group(proc)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 @pytest.mark.parametrize(
     ("cpus", "text"),
     [

@@ -281,6 +281,17 @@ check and heavy-bench all failed there.
   needs one to itself. The owner's call ("skip the speed line in heavy for now"):
   `measure()` reads that system as an unknown factor with no problem, so no line or
   note on any run, and no after-exit child starts. `machine-speed` stays Linux-only.
+- `stop_group` takes EPERM from killpg as it takes ESRCH if the group's leader then
+  ends within `HEAVY_GRACE`: macOS answers EPERM for a group none of whose processes
+  it can find to signal, which xnu's `killpg1` makes of zombies and of processes
+  still exiting (`proc_find` refuses them), as right after the SIGTERM. Uncaught, it
+  failed different stop tests on each macOS run, by timing. A leader that outlives
+  the grace makes it raise: on Linux EPERM means every process in the group refused
+  the signal (one running setuid, a sudo'd command), and swallowing it left heavy
+  waiting on a job it failed to stop, holding its lane. Tried first: asking
+  `waitid` with `WNOWAIT` whether the leader had exited. A leader still exiting
+  isn't a zombie yet, so waitid doesn't see it, and the macOS job's stop tests
+  failed on that window.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

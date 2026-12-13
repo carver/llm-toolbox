@@ -164,12 +164,6 @@ test_wt_ship.py::test_the_warning_comes_before_the_wait_for_the_main_tree
 test_wt_ship.py::test_waiters_land_in_the_order_they_came
 test_wt_ship.py::test_waiting_says_whom_it_waits_on_once_per_change
 
-## stop_group: macOS's killpg fails with EPERM, not ESRCH, on a group whose processes have all exited and wait to be reaped, as right after its SIGTERM; heavyqueue.stop_group catches only ProcessLookupError, so heavy, heavy-bench and agent-commit-gate die stopping a job
-test_heavy.py::test_a_few_seconds_job_past_its_limit_is_stopped_with_its_group[term]
-test_heavy.py::test_stopping_a_running_job_stops_its_command_and_frees_the_slot
-test_heavy_bench.py::test_a_stopped_bench_removes_its_worktrees
-test_heavy_bench.py::test_stopping_the_bench_stops_its_heavy_job_and_sums_up_what_it_measured
-
 ## small fix, test_wt_ship.py: moving_check writes a commit subject from `wc -l`, which BSD wc pads with spaces
 test_wt_ship.py::test_local_makes_its_merge_again_when_the_branch_moves_during_the_check
 test_wt_ship.py::test_local_stops_after_its_tries_and_says_what_moved_the_branch

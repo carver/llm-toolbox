@@ -17,7 +17,12 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "lib"))
 from procmatch import running
 
+from conftest import linux_only
 from leftover_processes import TAG
+
+# Tests of the watch, which lists processes in /proc: macOS has none, and there the
+# guard opens no watch (test_without_proc_the_guard_opens_no_watch).
+reads_proc = linux_only("the watch reads /proc")
 
 # Each suite's tests note the pids they start, so the outer test kills them whatever
 # the guard did. The suite's conftest.py is a copy of this one's, with wait_until.
@@ -152,6 +157,7 @@ def named(output: str, pid: int) -> str | None:
     return found and found.group(1)
 
 
+@reads_proc
 def test_a_test_that_leaves_processes_running_errors_naming_each(suite):
     """One runs in a session of its own; the other in pytest's process group, which
     the kill spares: pytest goes on to report."""
@@ -172,6 +178,7 @@ def test_leaks():
     assert not running(pytests_group)
 
 
+@reads_proc
 def test_the_leftover_process_group_is_killed_with_it(suite):
     """The shell's other process was orphaned, carries no tag, works in / and names no
     test folder, so only its process group finds it. The shell writes its pid once the
@@ -202,6 +209,7 @@ def test_leaks_a_group(tmp_path):
     assert not running(child)
 
 
+@reads_proc
 def test_orphans_are_found_by_their_tag_or_their_folder(suite):
     """A process whose starter exited counts when it carries the test's tag, or carries
     none and works in a test's folder, even one since deleted, or names one."""
@@ -234,6 +242,7 @@ def test_orphans_a_process_naming_a_test_folder(tmp_path):
     assert not any(running(pid) for pid in suite.pids())
 
 
+@reads_proc
 def test_a_pytest_run_inside_a_test_that_dies_leaves_its_orphans_to_the_test(suite):
     """The inner run's guard chains its tag after the test's, so what the inner run
     orphaned before it was killed, outside any folder of the test's, still counts."""
@@ -291,6 +300,7 @@ wait
 """
 
 
+@reads_proc
 def test_processes_the_test_does_not_own_are_left_alone(suite, tmp_path):
     """Orphans with another guard's tag, as another worker's or another run's carry,
     though one works in this test's folder, or with no tag and working elsewhere, as
@@ -327,6 +337,7 @@ def test_meets_processes_it_does_not_own(tmp_path, tmp_path_factory):
     assert all(running(pid) for pid in suite.pids())
 
 
+@reads_proc
 def test_a_tag_that_runs_on_past_the_tests_is_not_the_tests(suite):
     """`<module>/<pid>-12` against the test's `<module>/<pid>-1`: a later test's tag in
     the same module, so the module's watch counts it instead."""
@@ -355,6 +366,7 @@ exec sleep 300
 """
 
 
+@reads_proc
 def test_a_stray_orphan_is_killed_alone_sparing_its_group(suite, tmp_path):
     """Another session's job orphans an untagged process into a test's folder, which
     counts as left over; it doesn't lead its process group, so the job leading it
@@ -380,6 +392,7 @@ def test_meets_a_stray_orphan(tmp_path):
     assert running(job.pid)
 
 
+@reads_proc
 def test_processes_fixtures_stop_at_teardown_pass(suite):
     """A module fixture's process kept across tests and stopped at the module's end, and
     a test fixture's stopped at its teardown, which runs before the guard's."""
@@ -415,6 +428,7 @@ def test_second(server):
     assert "error" not in result.stdout
 
 
+@reads_proc
 def test_a_module_fixture_that_leaves_its_process_errors_at_the_module_end(suite):
     result = suite.run(
         """
@@ -441,6 +455,7 @@ def test_second(server):
     assert not running(server)
 
 
+@reads_proc
 def test_a_process_still_exiting_at_teardown_passes(suite):
     """Stopped without waiting, it takes half a second to exit, as a killed process can
     under load, within the grace."""
@@ -458,5 +473,25 @@ def test_stops_its_process_without_waiting(tmp_path):
     proc.terminate()
 """,
         grace=10,
+    )
+    assert (result.returncode, "1 passed" in result.stdout) == (0, True), result.stdout
+
+
+def test_without_proc_the_guard_opens_no_watch(suite):
+    """Where /proc is missing, as on macOS, the guard watches nothing rather than
+    pretend to: it sets no tag of its own (the run starts with an empty one, which a
+    watch would replace), and a test that leaves a process running passes."""
+    result = suite.run(
+        """
+import leftover_processes
+
+leftover_processes.PROC = Path(os.environ["NOTED_PIDS"]).with_name("no-proc")
+
+
+def test_leaks_unwatched():
+    assert os.environ[TAG] == ""
+    note(subprocess.Popen(["sleep", "300"], start_new_session=True).pid)
+""",
+        env={TAG: ""},
     )
     assert (result.returncode, "1 passed" in result.stdout) == (0, True), result.stdout

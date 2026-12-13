@@ -9,6 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from conftest import linux_only
+
+# Drives X11 (Xvfb, xdotool) or Wayland (weston).
+pytestmark = linux_only("gui-shot drives X11 or Wayland")
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "gui-shot"
 loader = importlib.machinery.SourceFileLoader("gui_shot", str(SCRIPT))
 spec = importlib.util.spec_from_loader("gui_shot", loader)

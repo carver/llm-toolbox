@@ -1376,6 +1376,25 @@ runs only `us-spelling`'s test of the repo. Any other path, the hook itself incl
 first asks the gate for heavy's queue (`CHECK_QUEUE_EXIT`, `agent-commit-gate -h`).
 The map is at the top of the hook.
 
+### macOS
+
+The checks above run on Linux. `.github/workflows/macos.yml` runs the whole suite
+on GitHub's `macos-latest` for each push to main and each pull request. Tests that
+fail on macOS today are listed in `macos-known-failures.txt`, one pytest node id a
+line, under a heading naming the port that will fix them. On macOS `conftest.py`
+marks each listed test `xfail(strict=True)`, so the job stays green while they
+fail and turns red when one passes: a port deletes the lines of the tests it
+fixes. A line that matches no test fails the run on any platform, so a renamed
+test can't leave a dead line. A test of something macOS has no equivalent of,
+such as PID namespaces, takes `conftest.py`'s `linux_only` mark instead. On macOS
+the leftover-process watch (`leftover_processes.py`) watches nothing, since it
+reads `/proc`.
+
+There is no macOS here. To see a change fail or pass there, push it as a topic
+branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,
+wait for the run with `gh-ci-wait <PR>`, and read the failures it prints, or every
+result in the run's junit artifact (`gh run download RUN -n junit-macos`).
+
 ## Guidelines
 
 `GLOBAL_CLAUDE.md` is named that way, rather than `CLAUDE.md`, so an agent working in

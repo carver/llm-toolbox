@@ -32,6 +32,9 @@ lead, such as pytest's, is killed alone. The fixture then fails, naming each: pi
 and command line. pytest reports that as an error at the teardown of the test, or of
 the module's last test.
 
+Where /proc is missing, as on macOS, the guard opens no watch and fails nothing: tests
+run there without this check until the watch has a second way to list processes.
+
 Rejected: making pytest a child subreaper, so every orphan anchors at it. Orphans then
 become pytest's zombies, which the tools under test see as alive, and reaping them
 steals exit statuses from subprocess.Popen.
@@ -235,6 +238,11 @@ def _kill(pids: list[str]) -> None:
 
 
 def _guard(basetemp: Path, owner: str):
+    if not PROC.is_dir():
+        # No /proc (macOS): nothing to list processes from, so no watch, rather than
+        # one that would pass every test without having looked.
+        yield
+        return
     watch = Watch(basetemp)
     yield
     lines = watch.close()

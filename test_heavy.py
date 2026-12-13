@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import wait_or_warn
+from conftest import linux_only, wait_or_warn
 
 ROOT = Path(__file__).resolve().parent
 SCRIPT = ROOT / "bin" / "heavy"
@@ -30,6 +30,12 @@ import fifo
 import heavyjobs
 import heavyqueue
 import machinespeed
+
+# The machine's speed: heavy's probe, and the speed line of an --alone job. Linux-only
+# for now, by the user's decision: heavy on macOS runs without them.
+speed_probe = linux_only(
+    "heavy's speed probe (decided: heavy on macOS runs without it)"
+)
 
 
 def set_busy(busy, share):
@@ -486,6 +492,7 @@ def test_a_sample_is_reused_only_while_it_covers_the_last_moment(tmp_path):
     wait_until(lambda: cores.recent(str(stat), 0.05) is None, "the sample to age")
 
 
+@speed_probe
 def test_a_probe_takes_the_quietest_vcpu_from_heavys_own_sample(monkeypatch):
     # Two seconds at 100 ticks a core: cpu0 fully busy, cpu1 half, cpu2 a quarter;
     # cpu3, outside the job's cores, idle.
@@ -765,7 +772,13 @@ def usual_cores(status_text, needle):
     return float(found.group(1)) if found else None
 
 
-CPUS = sorted(os.sched_getaffinity(0))
+# macOS has no sched_getaffinity: take every core, so the module imports there and the
+# tests that don't run a job can pass.
+CPUS = (
+    sorted(os.sched_getaffinity(0))
+    if hasattr(os, "sched_getaffinity")
+    else list(range(os.cpu_count()))
+)
 BASE_NICE = os.nice(0)
 
 
@@ -2335,6 +2348,7 @@ def usual_speed(box):
     return env, probe
 
 
+@speed_probe
 def test_an_alone_job_names_the_machines_speed_at_its_start_and_end(
     usual_speed, tmp_path
 ):
@@ -2361,6 +2375,7 @@ def test_an_alone_job_names_the_machines_speed_at_its_start_and_end(
     assert report.read_text().split()[3:] == ["1.00", "0.50"]
 
 
+@speed_probe
 def test_an_alone_job_slow_at_its_start_and_end_is_no_timing(usual_speed):
     env, probe = usual_speed
     probe.write_text("0.02\n")
@@ -2374,6 +2389,7 @@ def test_an_alone_job_slow_at_its_start_and_end_is_no_timing(usual_speed):
     )
 
 
+@speed_probe
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
 def test_a_stop_during_an_alone_jobs_start_probe_stops_heavy(box, background, sig):
     # The fake probe is a pipe the test holds open, so heavy is inside its start probe,
@@ -2404,6 +2420,7 @@ def test_a_stop_during_an_alone_jobs_start_probe_stops_heavy(box, background, si
     assert not held(tmp_path)
 
 
+@speed_probe
 def test_an_alone_job_with_no_usual_speed_yet_says_none(outside):
     done = outside(0, "--alone")
 

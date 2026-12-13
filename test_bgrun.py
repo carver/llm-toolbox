@@ -76,7 +76,19 @@ def wait_for(path: Path, text: str, seconds: float = 10) -> str:
 
 
 def cmdline(pid: int) -> list[str]:
+    """The process's arguments, exactly, from Linux's /proc."""
     return Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0").decode().split("\0")
+
+
+def ps_args(pid: int) -> str:
+    """The process's arguments joined by spaces, as ps shows them, where there is no
+    /proc (macOS)."""
+    return subprocess.run(
+        ["ps", "-ww", "-o", "args=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
 
 
 def test_prints_the_commands_own_pid_and_logs_its_output(tmp_path, started):
@@ -88,7 +100,16 @@ def test_prints_the_commands_own_pid_and_logs_its_output(tmp_path, started):
     assert result.returncode == 0, result.stderr
     pid = int(result.stdout)
     started.append(pid)
-    assert cmdline(pid) == [sys.executable, "-c", script]
+    if Path("/proc").is_dir():
+        assert cmdline(pid) == [sys.executable, "-c", script]
+    else:
+        # macOS's ps names the interpreter the venv's python runs, the framework's
+        # .../Python, not sys.executable.
+        program, args = ps_args(pid).split(" ", 1)
+        assert (Path(program).name.lower().startswith("python"), args) == (
+            True,
+            f"-c {script}",
+        )
     # stderr's line comes first and stdout's on its flush: wait for each.
     wait_for(log, "oops")
     wait_for(log, "hello")
@@ -109,7 +130,7 @@ def test_runs_in_its_own_session_and_outlives_the_calling_shell(tmp_path, starte
     pid = int(shell.stdout)
     started.append(pid)
 
-    assert Path(f"/proc/{pid}").exists()
+    os.kill(pid, 0)  # raises ProcessLookupError if it has exited
     assert os.getsid(pid) == pid
 
 

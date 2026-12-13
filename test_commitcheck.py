@@ -3,7 +3,6 @@ executable file there, links followed as the file system would follow them once 
 commit is checked out. wt-ship's tests cover what a landing does with the answer."""
 
 import os
-import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -53,12 +52,28 @@ def write(path, text, mode):
     path.chmod(mode)
 
 
+def blob(repo, data: bytes) -> str:
+    return (
+        subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=repo,
+            input=data,
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+
+
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory):
     """A repo and the SHA of its one commit, which holds LINKS and the files they
-    name. Then every file but .git leaves the work tree, so only the commit holds
-    them; and an executable sits just above the repo, where the link above-the-top
-    leads, so reading the machine's files instead of the commit would find it."""
+    name. The commit is built in git's index alone, so the work tree holds none of
+    them, and so a file system that refuses a name that isn't UTF-8, as macOS's does,
+    still gets the commit; and an executable sits just above the repo, where the link
+    above-the-top leads, so reading the machine's files instead of the commit would
+    find it."""
     folder = tmp_path_factory.mktemp("tree")
     write(folder / "bin" / "check", "#!/bin/sh\n", 0o755)
     repo = folder / "repo"
@@ -68,26 +83,30 @@ def tree(tmp_path_factory):
     git(repo, "config", "user.email", "t@example.com")
     # ls-tree prints such names as they are, not quoted.
     git(repo, "config", "core.quotePath", "false")
-    for path, mode in [
-        ("bin/check", 0o755),
-        (f"bin/{LATIN}", 0o755),
-        ("bin/plain", 0o644),
-        ("nested/check", 0o755),
-        ("nested/inner/file", 0o644),
-        ("hooks/real", 0o755),
-    ]:
-        write(repo / path, "#!/bin/sh\n", mode)
+    script = blob(repo, b"#!/bin/sh\n")
+    entries = [
+        (path, mode, script)
+        for path, mode in [
+            ("bin/check", "100755"),
+            (f"bin/{LATIN}", "100755"),
+            ("bin/plain", "100644"),
+            ("nested/check", "100755"),
+            ("nested/inner/file", "100644"),
+            ("hooks/real", "100755"),
+        ]
+    ]
     for path, target in LINKS.items():
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).symlink_to(target)
-    git(repo, "add", "-A")
+        entries.append((path, "120000", blob(repo, os.fsencode(target))))
+    subprocess.run(
+        ["git", "update-index", "-z", "--index-info"],
+        cwd=repo,
+        input=b"".join(
+            f"{mode} {sha}\t".encode() + os.fsencode(path) + b"\0"
+            for path, mode, sha in entries
+        ),
+        check=True,
+    )
     git(repo, "commit", "-qm", "The tree")
-    for entry in repo.iterdir():
-        if entry.name != ".git":
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
     return repo, git(repo, "rev-parse", "HEAD")
 
 

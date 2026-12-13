@@ -14,6 +14,7 @@ passwordless sudo and bwrap are there. The proxy's tests with no upstream proxy 
 the tool as a module instead (see `load_drive_agent`).
 """
 
+import errno
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -1486,8 +1487,9 @@ def stop_listening(sock):
     shut down a socket that isn't connected (ENOTCONN), so there it is closed alone."""
     try:
         sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
+    except OSError as e:
+        if e.errno != errno.ENOTCONN:
+            raise
     sock.close()
 
 

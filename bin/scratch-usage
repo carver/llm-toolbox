@@ -200,7 +200,7 @@ def in_use(
         return ""
 
     def youth(pid: int) -> tuple[float, int]:
-        age = getattr(listed.get(pid), "age", None)
+        age = listed[pid].age if pid in listed else None
         return (math.inf if age is None else -age, pid)
 
     oldest = min(pids, key=youth)

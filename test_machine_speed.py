@@ -22,6 +22,10 @@ TOOL = ROOT / "bin" / "machine-speed"
 sys.path.insert(0, str(ROOT / "lib"))
 import machinespeed
 
+from conftest import linux_only
+
+# Reads /proc/meminfo and /proc/stat; stays Linux-only by the user's choice.
+pytestmark = linux_only("machine-speed")
 ADDRESS = "me@example.com"
 START = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)
 FAKE_SENDER = """\

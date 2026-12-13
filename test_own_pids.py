@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import linux_only
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "own-pids"
 NO_NAMESPACE = 125
 
@@ -37,7 +39,11 @@ def sudo_works() -> bool:
     return done.returncode == 0
 
 
-needs_sudo = pytest.mark.skipif(not sudo_works(), reason="needs passwordless sudo")
+def needs_sudo(test):
+    """Making a PID namespace takes Linux and passwordless sudo; GitHub's macOS
+    runners have the sudo but no namespaces."""
+    skip = pytest.mark.skipif(not sudo_works(), reason="needs passwordless sudo")
+    return linux_only("PID namespaces")(skip(test))
 
 
 def python(code: str) -> tuple[str, ...]:

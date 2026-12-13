@@ -113,17 +113,24 @@ def reply(line):
     return "done: " + line
 
 def seen():
+    # cmdlines, homes and mounts serve only the isolation test, which runs on Linux:
+    # macOS has no /proc, and its /home may not be listed.
     with open(os.path.join(os.environ["HOME"], "seen.json"), "w") as f:
         cmdlines = []
-        for pid in filter(str.isdigit, os.listdir("/proc")):
+        linux = os.path.isdir("/proc")
+        for pid in filter(str.isdigit, os.listdir("/proc") if linux else []):
             try:
                 cmdlines.append(open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace"))
             except OSError:
                 pass
+        try:
+            homes = sorted(os.listdir("/home"))
+        except OSError:
+            homes = []
         json.dump({"user": os.environ.get("USER"), "env": dict(os.environ),
-                   "cwd": os.getcwd(), "argv": sys.argv, "homes": sorted(os.listdir("/home")),
+                   "cwd": os.getcwd(), "argv": sys.argv, "homes": homes,
                    "cmdlines": cmdlines, "uid": os.getuid(),
-                   "mounts": open("/proc/self/mountinfo").read(),
+                   "mounts": open("/proc/self/mountinfo").read() if linux else "",
                    "hidden": open(os.environ["FAKE_HIDDEN"]).read() if "FAKE_HIDDEN" in os.environ else None}, f)
 
 QUESTIONS = {

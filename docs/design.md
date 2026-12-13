@@ -256,6 +256,31 @@ as dead.
 Not done: an fsync in `write_whole`. It would slow every join, many a second across
 the VM, for a case the clearing now covers.
 
+### On macOS, heavy runs without pinning, its parent-death signal and the speed probe (2026-12-13)
+
+macOS has no CPU affinity (`os.sched_getaffinity` and `os.sched_setaffinity` are
+missing; PR #32's run died on the first) and its libc no `prctl`. Every path through
+heavy's queue called them, so heavy, agent-commit-gate's `--run`, wt-ship's landing
+check and heavy-bench all failed there.
+
+- Which cores a process may use, and pinning, go through `lib/cores.py`: `allowed()`
+  is the affinity set, or every core where there is none; `pin()` pins where it can
+  and says whether it did. Pinning is best effort: an unpinned job still gets its
+  lane's core count in `CARGO_BUILD_JOBS`, so a build keeps to its share by
+  convention. `heavy status` says once that jobs aren't pinned, and a sharer's line
+  marks its cores `(not pinned)`; Linux's output is unchanged.
+- The system decides which branch runs, by `hasattr(os, ...)`, never an environment
+  variable, as for procmatch ("safekill's tests can signal only what they started"):
+  Linux tests exercise the real calls and the macOS job the other branch. A Linux
+  test of the other branch monkeypatches `cores.pinnable`.
+- `die_with_parent` does nothing where libc has no `prctl`. What is lost: a job whose
+  heavy is killed by SIGKILL runs on; heavy's SIGINT, SIGTERM and SIGHUP still stop
+  its group. Not built: a watchdog process to stand in for the signal.
+- No speed probe where no core can be pinned: the probe is judged per vCPU, so it
+  needs one to itself. The owner's call ("skip the speed line in heavy for now"):
+  `measure()` reads that system as an unknown factor with no problem, so no line or
+  note on any run, and no after-exit child starts. `machine-speed` stays Linux-only.
+
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 
 heavy let one more job start beside a holder that left cores idle, on the same cores

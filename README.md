@@ -584,7 +584,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   half busy for `$HEAVY_QUIET_SECONDS` (10), sampled every `$HEAVY_POLL`
   seconds, or at the first quiet sample when it arrived to a free lane; then
   CMD runs in the foreground with the terminal, pinned to those cores
-  (`CARGO_BUILD_JOBS` to match), and heavy exits with its status. With
+  (`CARGO_BUILD_JOBS` to match; on macOS, which can't pin, by
+  `CARGO_BUILD_JOBS` alone), and heavy exits with its status. With
   `--share`, a job can start beside a lane's holder at nice 10: the first such
   waiter whose usual cores fit beside the holder's in three quarters of the
   cores, or any once the holder's cores have averaged under 30% busy for
@@ -643,8 +644,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   as the job's own, and the line names it, as it names the host's steal and the
   machine's speed at the job's start and end, warning at under 0.8x at both that
   the timing isn't one to trust. `$HEAVY_ALONE_REPORT` names a file
-  that gets the numbers. After every job frees its place, heavy exits and
-  leaves a child of its own session to measure the load for a second, then time
+  that gets the numbers. After every job frees its place, heavy exits and,
+  on Linux, leaves a child of its own session to measure the load for a second, then time
   a fixed CPU loop (about 8 ms on a quiet machine, 4 runs) pinned to the least
   busy of the job's cores (the load being the busier of that second and the
   loop's run), one such child at a time, each done within 10 s;
@@ -1389,6 +1390,12 @@ test can't leave a dead line. A test of something macOS has no equivalent of,
 such as PID namespaces, takes `conftest.py`'s `linux_only` mark instead. On macOS
 the leftover-process watch (`leftover_processes.py`) watches nothing, since it
 reads `/proc`.
+
+heavy runs on macOS without CPU affinity or prctl. A job isn't pinned to its
+lane's cores and keeps to its share by `CARGO_BUILD_JOBS` alone, which `heavy
+status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
+to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
+There is no speed probe, so no `--alone` line names the machine's speed.
 
 There is no macOS here. To see a change fail or pass there, push it as a topic
 branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,

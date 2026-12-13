@@ -116,8 +116,8 @@ for a docs-only commit, and then has no reason to wait behind other sessions' bu
 Such a check says so by naming $CHECK_QUEUE_EXIT anywhere in its file (agent-pre-commit,
 agent-commit-check or agent-quick-check). `--run` then runs it first outside heavy's
 queue, pinned to one
-core with CARGO_BUILD_JOBS=1, and with CHECK_QUEUE_EXIT=75. Before it starts a build or
-a test, the check exits with that code, after printing a line saying why; `--run`
+core where the system can pin (macOS can't), with CARGO_BUILD_JOBS=1, and with
+CHECK_QUEUE_EXIT=75. Before it starts a build or a test, the check exits with that code, after printing a line saying why; `--run`
 shows the line, waits its turn in the queue as for any other check, and runs it again
 there without the variable. Any other exit is the check's outcome, and a pass line
 then says it ran outside heavy's queue. A check that doesn't name it waits in the

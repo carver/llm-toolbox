@@ -33,6 +33,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import linux_only
+
 TOOL = Path(__file__).resolve().parent / "bin" / "drive-agent"
 
 # The system's folders, after tmux's and the running Python's, which on macOS lie
@@ -1877,6 +1879,7 @@ def sudo_and_bwrap():
     )
 
 
+@linux_only("isolation by useradd, bwrap and iptables")
 @pytest.mark.skipif(not sudo_and_bwrap(), reason="needs passwordless sudo and bwrap")
 def test_real_isolation_hides_the_driver_and_removes_the_user(tmp_path, env):
     name = f"datest{os.getpid() % 100000}"

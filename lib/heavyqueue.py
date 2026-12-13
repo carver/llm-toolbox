@@ -37,7 +37,7 @@ share cores.
 It reads HEAVY_DIR, HEAVY_SHARED_DIR (the tests' stand-in for /tmp/heavy, the shared
 queue), HEAVY_QUIET_SECONDS, HEAVY_POLL (seconds per sample), HEAVY_SHARE_SECONDS,
 HEAVY_STALL_SECONDS (before the PR hint), HEAVY_GRACE (stop_group's wait between
-SIGTERM and SIGKILL), HEAVY_QUICK_SECONDS, HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
+SIGTERM and SIGKILL, and for a group that answers EPERM to end), HEAVY_QUICK_SECONDS, HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
 stand-in for measuring), HEAVY_MEMINFO, HEAVY_VMSTAT, HEAVY_STAT and
 HEAVY_SCCACHE_CPU (the tests' stand-ins for /proc/meminfo, /proc/vmstat, /proc/stat
 and sccache's CPU time), as bin/heavy's
@@ -165,7 +165,12 @@ def stop_group(proc, wait=None):
     """Stop the process group proc leads: SIGTERM and SIGCONT, since a stopped group
     can't act on SIGTERM, then SIGKILL after HEAVY_GRACE seconds. What
     wait(timeout) returned once proc ended: proc.wait by default, or a caller's
-    communicate, to keep proc's output."""
+    communicate, to keep proc's output. A group with nothing left to signal is done
+    with: Linux says so with ESRCH, macOS with EPERM once every process in it has
+    exited or is exiting, as right after the SIGTERM, before a wait can see the
+    leader's end. So EPERM waits HEAVY_GRACE seconds for proc to end, and is raised if
+    it doesn't: the group refused the signal (on Linux, one running setuid), and the
+    job runs on."""
     if wait is None:
 
         def wait(timeout):
@@ -181,6 +186,11 @@ def stop_group(proc, wait=None):
             os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass  # nothing left in the group, so proc has ended
+    except PermissionError as error:
+        try:
+            return wait(grace)
+        except subprocess.TimeoutExpired:
+            raise error from None
     return wait(None)
 
 

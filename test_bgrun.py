@@ -95,7 +95,10 @@ def test_prints_the_commands_own_pid_and_logs_its_output(tmp_path, started):
     assert result.returncode == 0, result.stderr
     pid = int(result.stdout)
     started.append(pid)
-    assert cmdline(pid) == f"{sys.executable} -c {script}"
+    # The interpreter's own path, not sys.executable, on macOS, where a venv's python
+    # runs the framework's.
+    program, args = cmdline(pid).split(" ", 1)
+    assert (Path(program).name.startswith("python"), args) == (True, f"-c {script}")
     # stderr's line comes first and stdout's on its flush: wait for each.
     wait_for(log, "oops")
     wait_for(log, "hello")

@@ -325,6 +325,15 @@ def test_a_pid_listed_twice_is_unknown(listing: str) -> None:
         procinfo.parse_listing(fields, args)
 
 
+def test_a_strict_walk_of_a_listing_that_lacks_a_link_is_unknown() -> None:
+    """The runner's listing lacks 1788's parent, 1538: it held only what the probe
+    printed. A walk that isn't strict ends there, as Linux's does."""
+    listed = procinfo.parse_listing(FIELDS, ARGS)
+    with pytest.raises(procinfo.Unknown):
+        procinfo.ancestors(1790, listed, strict=True)
+    assert procinfo.ancestors(1790, listed, strict=False) == {1790, 1789, 1788, 1538}
+
+
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 

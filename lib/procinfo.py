@@ -156,17 +156,20 @@ def _state(code: str) -> str:
     return {"Z": ZOMBIE, "T": STOPPED}.get(code[:1], RUNNING)
 
 
-def ancestors(pid: int, listed: dict[int, Process]) -> set[int]:
+def ancestors(
+    pid: int, listed: dict[int, Process], strict: bool = not LINUX
+) -> set[int]:
     """`pid`, its parent, its parent's parent and so on, from `listed`, ending at pid 0
-    or a loop. On Linux the walk also ends at a process `listed` lacks or couldn't
-    read, as a failed read of /proc has always ended it. Elsewhere `listed` is one
-    snapshot of every process, so a missing link means the listing is broken: that
-    raises Unknown, since a caller sparing these processes would spare too few."""
+    or a loop. Not `strict`, as on Linux, the walk also ends at a process `listed`
+    lacks or couldn't read, as a failed read of /proc has always ended it. Elsewhere
+    `listed` is one snapshot of every process, so a missing link means the listing is
+    broken: `strict` raises Unknown then, since a caller sparing these processes
+    would spare too few."""
     found = {pid}
     while True:
         process = listed.get(pid)
         if process is None:
-            if LINUX:
+            if not strict:
                 return found
             raise Unknown(f"process {pid} is missing from the list of processes")
         if not process.parent or process.parent in found:

@@ -10,7 +10,10 @@ times out. `wait_or_warn` polls one too but, on a busy machine only, warns inste
 failing; it is meant for tests of heavy's queue alone.
 
 On macOS the tests macos-known-failures.txt lists are expected to fail (see
-`pytest_collection_modifyitems`), and `linux_only` skips a test everywhere but Linux.
+`pytest_collection_modifyitems`), `linux_only` skips a test everywhere but Linux, and
+`macos_only` everywhere but macOS. `ps_without_the_callers_parent` puts a broken
+`ps` first on PATH, for the tests of how the process tools fail where it is their
+only source.
 
 The commit hook runs the suite in a copy of the index outside any git checkout, so a test
 that needs a repository makes its own rather than reading this one's."""
@@ -87,6 +90,38 @@ def linux_only(reason):
     on macOS for now, which goes in macos-known-failures.txt."""
     return pytest.mark.skipif(
         running_platform() != "linux", reason=f"Linux only: {reason}"
+    )
+
+
+def macos_only(reason):
+    """A mark that skips the test on any platform but macOS: for a test of the `ps`
+    and `lsof` the process tools read there, in place of Linux's /proc."""
+    return pytest.mark.skipif(
+        running_platform() != "darwin", reason=f"macOS only: {reason}"
+    )
+
+
+def tool_first_on_path(folder, monkeypatch, name, script):
+    """Puts an executable `name` holding `script` first on PATH, in `folder`."""
+    folder.mkdir()
+    tool = folder / name
+    tool.write_text(script)
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.fixture
+def ps_without_the_callers_parent(tmp_path, monkeypatch):
+    """A `ps` that runs the real one and leaves out the line of its caller's parent,
+    so the listing a tool takes lacks a link of the tool's ancestors."""
+    tool_first_on_path(
+        tmp_path / "fake-ps",
+        monkeypatch,
+        "ps",
+        "#!/bin/bash\n"
+        'grandparent=$(/bin/ps -o ppid= -p "$PPID" | tr -d " ")\n'
+        '/bin/ps "$@" | awk -v skip="$grandparent" \'$1 != skip\'\n'
+        "exit ${PIPESTATUS[0]}\n",
     )
 
 

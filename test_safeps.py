@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "safeps"
 LINE = re.compile(r"^\s*(\d+)\s+(\d+:)?\d\d:\d\d\s+(.*)$")
 
@@ -136,3 +138,12 @@ def test_a_child_of_another_match_is_marked(shell_and_child):
     assert set(lines) == {shell, child}
     assert lines[child].endswith(f"(started by {shell})")
     assert "started by" not in lines[shell]
+
+
+@macos_only("ps is the only source of the listing there")
+@pytest.mark.usefixtures("ps_without_the_callers_parent")
+def test_a_listing_that_lacks_an_ancestor_lists_nothing() -> None:
+    result = safeps("-f", "python")
+    assert result.returncode == 5, result
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1, result.stderr

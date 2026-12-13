@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import started_child
+from conftest import macos_only, started_child
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
@@ -286,3 +286,15 @@ def test_without_f_a_parent_and_child_are_marked_but_not_told_to_anchor(
     finally:
         os.killpg(parent.pid, signal.SIGKILL)
         parent.wait()
+
+
+@macos_only("ps is the only source of the listing there")
+@pytest.mark.usefixtures("ps_without_the_callers_parent")
+def test_a_listing_that_lacks_an_ancestor_signals_nothing(sleepers) -> None:
+    marker = uuid.uuid4().hex
+    proc = start(sleepers, marker)
+    result = safekill("--all", "-f", marker)
+    assert result.returncode == 5, result
+    assert len(result.stderr.splitlines()) == 1, result.stderr
+    assert "signaled nothing" in result.stderr
+    assert proc.poll() is None

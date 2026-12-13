@@ -22,30 +22,18 @@ LISTED_HEAD = 80  # of those, the command line's start
 LISTED_CONTEXT = 40  # on each side of the match
 
 
-def _status(pid: int) -> procinfo.Status | None:
+def elapsed(pid: int) -> float | None:
+    """Seconds since `pid` started, or None if it is gone or can't be read."""
     try:
-        return procinfo.status(pid)
+        status = procinfo.status(pid)
     except OSError:
         return None
-
-
-def elapsed(pid: int) -> float | None:
-    """Seconds since `pid` started, or None if it is gone."""
-    status = _status(pid)
     return None if status is None else status.age
 
 
-def parent_of(pid: int) -> int | None:
-    status = _status(pid)
-    return None if status is None else status.parent
-
-
-def parents(
-    pid: int, listed: dict[int, procinfo.Process] | None = None
-) -> Iterator[int]:
+def parents(pid: int, listed: dict[int, procinfo.Process]) -> Iterator[int]:
     """`pid`'s parent, then its parent's, and so on up the tree, stopping at a loop or
-    a process `listed` (by default a fresh listing) lacks."""
-    listed = procinfo.processes() if listed is None else listed
+    a process `listed` lacks."""
     seen = {pid}
     while (process := listed.get(pid)) and (parent := process.parent):
         if parent in seen:
@@ -66,10 +54,6 @@ def clock(seconds: float) -> str:
     if hours:
         return f"{hours}:{minutes:02}:{secs:02}"
     return f"{minutes:02}:{secs:02}"
-
-
-def ancestors(pid: int) -> set[int]:
-    return procinfo.ancestors(pid, procinfo.processes())
 
 
 def running_in(folder: Path) -> dict[int, str]:

@@ -1437,9 +1437,9 @@ A wait turn's NAME is a bare file name, none drive-agent writes in the run folde
 
 ### A stuck tmux server is killed by its own tree, and only while it is one (#16, 2026-11-26)
 
-When `tmux kill-server` doesn't return, `kill_tmux_server` SIGKILLs the server's pid and every process under it, read from `/proc/PID/task/*/children` one level at a time, the whole tree before the first signal.
+When `tmux kill-server` doesn't return, `kill_tmux_server` SIGKILLs the server's pid and every process under it, read one level at a time (`/proc/PID/task/*/children` on Linux, `pgrep -P PID` on macOS, through lib/procinfo.py's `children`), the whole tree before the first signal.
 Reason: the first version scanned every `/proc/*/stat` for the server's pid as parent, so a single negated comparison made every process the user owns a victim: the mutant that killed six daily mutants runs and, applied to the main tree's live file, the VM (see mutate-check's PID namespace entries). Read from the server's own tree, no inverted or dropped test can reach outside it. It also takes a pane's grandchildren, which the parent-pid scan left running.
-It signals nothing unless `/proc/PID/comm` still reads `tmux: server`, so a pid the ended server left to another process is spared.
+It signals nothing unless the pid's name still reads `tmux: server`, so a pid the ended server left to another process is spared. macOS's tmux sets no title: the server shows as `tmux`, with the client's arguments, so there the pid must be named `tmux` and have launchd (pid 1) for parent, as the daemonized server does and a client doesn't (seen on GitHub's macOS runner, 2026-12-13).
 
 ### Rejected: a separate user without bwrap (2026-11-10)
 

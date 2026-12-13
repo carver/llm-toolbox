@@ -209,7 +209,7 @@ def wait_gone(pid: int, seconds: float | None, interval: float = 0.05) -> bool:
     asks whether the pid exists at all, which a zombie still does."""
     deadline = None if seconds is None else time.monotonic() + seconds
     look = 0.0
-    while _exists(pid):
+    while procinfo.exists(pid):
         if time.monotonic() >= look:
             if not running(pid):
                 break
@@ -217,16 +217,4 @@ def wait_gone(pid: int, seconds: float | None, interval: float = 0.05) -> bool:
         if deadline is not None and time.monotonic() > deadline:
             return False
         time.sleep(interval)
-    return True
-
-
-def _exists(pid: int) -> bool:
-    """Whether there is a process `pid`, zombie or not, asked with getpgid rather than
-    `kill -0`, which signal_guard_testing.py would refuse once the pid is gone."""
-    try:
-        os.getpgid(pid)
-    except PermissionError:  # another session's, where a system hides it
-        return True
-    except OSError:  # no such process, or no such pid (a negative one)
-        return False
     return True

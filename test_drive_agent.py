@@ -2231,11 +2231,8 @@ def test_a_kill_server_that_never_returns_still_ends_the_server_and_says_so(
 def ended(pid: int, deadline: float) -> bool:
     """Whether `pid` is gone, or a zombie, by `deadline`."""
     while time.time() < deadline:
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text()
-        except OSError:
-            return True
-        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+        status = drive_agent.procinfo.status(pid)
+        if status is None or status.state == drive_agent.procinfo.ZOMBIE:
             return True
         time.sleep(0.05)
     return False

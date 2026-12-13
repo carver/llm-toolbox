@@ -255,3 +255,25 @@ def test_lsof_gives_each_process_its_folder_and_executable_not_its_libraries() -
         ],
         1956: ["/private/var/folders/jn/T/tmp2sutc0q_/gone", "/bin/sleep"],
     }
+
+
+def test_a_process_exists_while_it_runs_and_a_zombie_only_on_linux(child) -> None:
+    assert procinfo.exists(child.pid)
+    child.kill()
+    wait_for(lambda: procinfo.status(child.pid).state == procinfo.ZOMBIE, "a zombie")
+    assert procinfo.exists(child.pid) == procinfo.LINUX
+    child.wait()
+    assert not procinfo.exists(child.pid)
+
+
+def test_children_are_this_processs_own_and_not_its_grandchildren() -> None:
+    shell = subprocess.Popen(["bash", "-c", "sleep 300 & wait"], start_new_session=True)
+    try:
+        wait_for(lambda: procinfo.children(shell.pid), "the shell's sleep")
+        (sleep,) = procinfo.children(shell.pid)
+        assert shell.pid in procinfo.children(os.getpid())
+        assert sleep not in procinfo.children(os.getpid())
+        assert procinfo.processes()[sleep].parent == shell.pid
+    finally:
+        os.killpg(shell.pid, signal.SIGKILL)
+        shell.wait()

@@ -44,6 +44,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import procinfo
+
 MAX_REFUSALS = 2  # in a row, with no tool call between them
 MAX_AGE = 60 * 60  # seconds: a job older than this is let go
 WAIT_SECONDS = 170
@@ -155,7 +158,7 @@ def pid_of(task: dict, output: str | None) -> str | None:
     except OSError:
         return None
     pid = next((line for line in head if line.isdigit()), None)
-    return pid if pid and Path(f"/proc/{pid}").exists() else None
+    return pid if pid and procinfo.exists(int(pid)) else None
 
 
 def job_line(task: dict, output: str | None) -> str:

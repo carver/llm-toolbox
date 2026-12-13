@@ -192,8 +192,9 @@ def probe_after_exit(cpus, steal=None):
     holds the lock beside the speed file: then none. The child takes the lock from
     this process, ignores SIGHUP, ends within CHILD_SECONDS (its own alarm stops it
     past that), and writes only the speed file. A child that can't be started is no
-    probe and no note: the job's note was told before its slot was freed."""
-    if after_exit_off():
+    probe and no note: the job's note was told before its slot was freed. Where no
+    core can be pinned, as on macOS, there is no probe (measure)."""
+    if after_exit_off() or not cores.pinnable():
         return
     try:
         path = speed_file()
@@ -305,15 +306,11 @@ def taken(cpus):
         return min(cpus), load, float(words[0]), float(words[0])
     vcpu, load = moment(cpus)
     stat = os.environ.get("HEAVY_STAT") or "/proc/stat"
-    before = cores.allowed()
-    cores.pin({vcpu})
-    try:
+    with cores.pinned({vcpu}):
         start, own = cores.snapshot(stat), time.process_time()
         wall, process = probe()
         own = (time.process_time() - own) * os.sysconf("SC_CLK_TCK")
         during = cores.load(start, cores.snapshot(stat), own)
-    finally:
-        cores.pin(before)
     if during is not None:
         load = during[0] if load is None else max(load, during[0])
     return vcpu, load, wall, process
@@ -321,10 +318,15 @@ def taken(cpus):
 
 @functools.cache
 def machine():
-    """This machine's name for its file: hostname, cores and memory."""
+    """This machine's name for its file: hostname, cores and memory, `?` where
+    /proc/meminfo can't be read, as on macOS."""
     host = re.sub(r"[^A-Za-z0-9._-]", "_", socket.gethostname()) or "host"
     memory = "?"
-    for line in Path("/proc/meminfo").read_text().splitlines():
+    try:
+        text = Path("/proc/meminfo").read_text()
+    except OSError:
+        text = ""
+    for line in text.splitlines():
         name, _, rest = line.partition(":")
         words = rest.split()
         if name == "MemTotal" and words and words[0].isdigit():
@@ -542,7 +544,11 @@ def measure(cpus, steal=None, stoppable=False):
     it, marked SPELL during a slow spell: a Reading, its factor 1.0 at most. steal
     is the job's steal share of its cores, when known. With stoppable, a stop (an
     error carrying `signum`, as heavy's signal handler raises) is raised rather than
-    read, so a stop before a job starts stops heavy as it would without the probe."""
+    read, so a stop before a job starts stops heavy as it would without the probe.
+    Where no core can be pinned, as on macOS, nothing is probed and the factor is
+    unknown, with no problem: a probe judged per vCPU needs one to itself."""
+    if not cores.pinnable():
+        return Reading(None)
     try:
         vcpu, load, wall, process = taken(cpus)
     except Exception as error:  # a probe must never fail a job

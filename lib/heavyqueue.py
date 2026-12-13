@@ -74,6 +74,10 @@ import perfpromises
 from cores import span
 from fifo import Holder
 
+UNPINNED = (
+    "Jobs are not pinned to their cores: this system has no CPU affinity, so each"
+    " keeps to its share only through CARGO_BUILD_JOBS."
+)
 LANES = ("normal", "long")
 SLOTS = ("slot", "share")  # a lane's holder, and its sharer
 QUIET_SHARE = 0.5
@@ -1027,9 +1031,10 @@ class Bid:
                 return None
         self.entry.unlink(missing_ok=True)
         holder = Holder.parse(held)
+        unpinned = "" if cores.pinnable() else " (not pinned)"
         note(
             f"heavy: sharing the {self.lane} lane beside {holder.session}'s"
-            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)},"
+            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)}{unpinned},"
             f" {jobs} cargo jobs."
         )
         return Start(self.folder / "share", text, cpus, jobs, SHARE_NICE)
@@ -1179,7 +1184,7 @@ class Waiter:
 def status():
     """Each lane's cores and how busy they are, its holder and sharer, and its waiters
     in order, with each one's usual cores when its history has them; last, where the
-    system can't pin, a line saying the jobs aren't pinned."""
+    system can't pin and a job is listed, a line saying the jobs aren't pinned."""
     cpus = sorted(cores.allowed())
     parts = split(cpus)
     history = heavyhistory.History(base())
@@ -1188,7 +1193,7 @@ def status():
         found = history.usual(fields(text).get("key"))
         return "" if found is None else f", usually {found:.1f} cores"
 
-    lines = []
+    lines, jobs = [], 0
     for lane in LANES:
         if lane == "long" and parts is None:
             lines.append(
@@ -1201,6 +1206,7 @@ def status():
         )
         held = slot_text(lane)
         if held is not None:
+            jobs += 1
             holder, about = Holder.parse(held), fields(held)
             lines.append(
                 f"  running for {ago(holder)}: {doing(held)}, {holder.session},"
@@ -1208,6 +1214,7 @@ def status():
             )
         shared = slot_text(lane, "share")
         if shared is not None:
+            jobs += 1
             sharer, about = Holder.parse(shared), fields(shared)
             lines.append(
                 f"  sharing at nice {SHARE_NICE} for {ago(sharer)}: {doing(shared)},"
@@ -1215,6 +1222,7 @@ def status():
                 f" {about.get('jobs', '?')} cargo jobs{usual(shared)}"
             )
         for place, (_, text) in enumerate(fifo.ahead(lane_folder(lane), None), 1):
+            jobs += 1
             holder, about = Holder.parse(text), fields(text)
             where = ", at the front" if about.get("front") else ""
             where += " as --few-seconds" if about.get("quick") else ""
@@ -1222,6 +1230,8 @@ def status():
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"
                 f" {holder.session}{usual(text)}"
             )
+    if jobs and not cores.pinnable():
+        lines.append(UNPINNED)
     return "\n".join(lines)
 
 

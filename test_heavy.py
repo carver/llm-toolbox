@@ -96,10 +96,10 @@ def background(box):
     procs = []
     tmp_path, _, env = box
 
-    def start(*args, session="s-test", stderr=None, cwd=None, **extra):
+    def start(*args, session="s-test", stderr=None, cwd=None, script=SCRIPT, **extra):
         """stderr: a file to write heavy's stderr to, to read while it runs."""
         proc = subprocess.Popen(
-            [str(SCRIPT), *args],
+            [str(script), *args],
             env=env | {"CLAUDE_CODE_SESSION_ID": session, **extra},
             stdout=subprocess.PIPE,
             stderr=stderr.open("w") if stderr else subprocess.PIPE,
@@ -122,11 +122,28 @@ def background(box):
                     pipe.close()
 
 
-def heavy(env, *args, cwd=None, **extra):
+@pytest.fixture
+def unpinnable(tmp_path):
+    """A heavy that runs as on a system with no CPU affinity, such as macOS: its
+    cores.pinnable says no, so it pins nothing and says so."""
+    path = tmp_path / "unpinnable-heavy"
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
+        "import cores\n"
+        "cores.pinnable = lambda: False\n"
+        f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')\n"
+    )
+    path.chmod(0o755)
+    return path
+
+
+def heavy(env, *args, cwd=None, script=SCRIPT, **extra):
     """Run heavy to its end, by default in the test's folder: heavy asks git for the
     repo of the folder it runs in, and a test leaves this checkout alone."""
     return subprocess.run(
-        [str(SCRIPT), *args],
+        [str(script), *args],
         env=env | extra,
         capture_output=True,
         text=True,
@@ -468,6 +485,27 @@ def test_pin_keeps_this_process_to_the_cores_named():
         os.sched_setaffinity(0, before)
 
 
+@linux_only("CPU affinity")
+def test_pinned_holds_this_process_to_the_cores_only_inside_the_block():
+    before = os.sched_getaffinity(0)
+    last = max(before)
+
+    with cores.pinned({last}) as did:
+        inside = os.sched_getaffinity(0)
+
+    assert did is True
+    assert inside == {last}
+    assert os.sched_getaffinity(0) == before
+
+
+def test_pinned_without_affinity_says_it_pinned_nothing(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.delattr(os, "sched_setaffinity", raising=False)
+
+    with cores.pinned({0}) as did:
+        assert did is False
+
+
 def test_without_affinity_every_core_may_be_used_and_nothing_is_pinned(monkeypatch):
     # macOS has neither call; on Linux take them away to run the same branch.
     monkeypatch.delattr(os, "sched_getaffinity", raising=False)
@@ -700,6 +738,7 @@ def test_a_long_and_a_normal_job_starting_together_never_share_cores(box, backgr
         assert status == 0, err
 
 
+@linux_only("taskset: CPU affinity")
 def test_a_long_job_on_too_few_cores_to_split_takes_the_normal_lane(box):
     tmp_path, _, env = box
     seen = tmp_path / "lanes"
@@ -740,6 +779,37 @@ def test_a_command_that_cant_be_run_exits_126(box, target):
     assert done.returncode == 126
     assert done.stderr.count("\n") == 1, done.stderr
     assert target in done.stderr
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
+    box, background, unpinnable, system
+):
+    # Linux pins each job to its cores; macOS can't, so its `cores` are a share.
+    tmp_path, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pins = system == "this" and cores.pinnable()
+    command, started, release = blocker(tmp_path, "a")
+    a = background("--", *command, session="s-holder")
+    wait_until(started.exists, "a to start")
+
+    shown = heavy(env, "status", script=script)
+    release.touch()
+    finish(a)
+
+    assert shown.returncode == 0, shown.stderr
+    said = shown.stdout.count("not pinned")
+    assert said == (0 if pins else 1), shown.stdout
+
+
+def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
+    _, _, env = box
+
+    shown = heavy(env, "status", script=unpinnable)
+
+    assert shown.returncode == 0, shown.stderr
+    assert "normal lane" in shown.stdout, shown.stdout
+    assert "not pinned" not in shown.stdout, shown.stdout
 
 
 def test_status_shows_how_long_jobs_ran_and_waited_and_the_holders_cores(
@@ -821,7 +891,7 @@ def usual_cores(status_text, needle):
 
 CPUS = sorted(cores.allowed())
 # What a job's report shows for its cores and its OOM score, where the system has them.
-PINNED = CPUS if hasattr(os, "sched_getaffinity") else None
+PINNED = CPUS if cores.pinnable() else None
 OOM_FIRST = 1000 if Path("/proc/self/oom_score_adj").exists() else None
 BASE_NICE = os.nice(0)
 
@@ -855,6 +925,32 @@ def test_a_waiter_whose_history_fits_shares_the_lane_at_nice_10(
     # 75% of the cores, less the holder's usual core (its cores are idle).
     assert shared["jobs"] == str(max(1, math.floor(0.75 * len(CPUS) - 1)))
     assert "sharing at nice 10" in shown, shown
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_a_sharer_says_its_cores_are_not_pinned_where_they_cant_be(
+    box, background, sharing, unpinnable, system
+):
+    tmp_path, _, env = box
+    holder, sharer = job_report(tmp_path, "holder"), job_report(tmp_path, "sharer")
+    learn(env, holder, 1)
+    learn(env, sharer, 1)
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pins = system == "this" and cores.pinnable()
+
+    h = background("--", *holder[0])
+    wait_until(holder[1].exists, "the holder to start")
+    s = background("--share", "--", *sharer[0], script=script)
+    wait_until(sharer[1].exists, "the waiter to share the lane")
+    holder[2].touch()
+    sharer[2].touch()
+    finish(h)
+    status, _, err = finish(s)
+
+    assert status == 0, err
+    said = [line for line in err.splitlines() if "sharing the normal lane" in line]
+    assert len(said) == 1, err
+    assert ("(not pinned)" in said[0]) == (not pins), said[0]
 
 
 def test_a_waiter_whose_history_doesnt_fit_waits_for_the_holder(

@@ -6,6 +6,7 @@ CPU affinity, macOS none."""
 
 import os
 import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -19,10 +20,15 @@ class Ticks(NamedTuple):
     steal: int
 
 
+def pinnable():
+    """Whether the system has CPU affinity, so pin can pin."""
+    return hasattr(os, "sched_setaffinity")
+
+
 def allowed():
     """The cores this process may run on: its affinity set where the system has one,
     else every core."""
-    if hasattr(os, "sched_getaffinity"):
+    if pinnable():
         return os.sched_getaffinity(0)
     return set(range(os.cpu_count() or 1))
 
@@ -30,10 +36,25 @@ def allowed():
 def pin(cpus):
     """Pin this process, and what it starts next, to cpus where the system has CPU
     affinity: whether it did. OSError where it has but refuses."""
-    if not hasattr(os, "sched_setaffinity"):
+    if not pinnable():
         return False
     os.sched_setaffinity(0, cpus)
     return True
+
+
+@contextmanager
+def pinned(cpus):
+    """Pin this process to cpus for the with block, then give it back the cores it
+    had: whether it pinned. OSError where the system refuses the pin; a refused
+    return leaves it on cpus."""
+    before = allowed()
+    did = pin(cpus)
+    try:
+        yield did
+    finally:
+        if did:
+            with suppress(OSError):
+                pin(before)
 
 
 def span(cpus):

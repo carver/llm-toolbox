@@ -2324,3 +2324,38 @@ those files by hand.
   gh doesn't prune the run-log zips it keeps there, which were 50 of the 57 files on
   2026-12-04. The scan reads 16 bytes of
   each file, so its cost follows the file count, not the zips' size.
+
+## The test suite on macOS
+
+### Known failures are a strict list, read by conftest.py (2026-12-13)
+
+`macos-known-failures.txt` names the tests that fail on macOS today, one node id a
+line, grouped under the port that will fix them. On macOS, `conftest.py` marks each
+one `xfail(strict=True)`.
+
+- A list, not `skipif` decorators. About 500 tests failed on the first macOS run,
+  half of them in files that otherwise pass (`test_agent_commit_gate.py` 128 of 253,
+  `test_wt_ship.py` 64 of 170). With decorators, each port would have to find and
+  strip its own across many files. With the list, it deletes the lines under its
+  heading.
+- Strict, so the list only shrinks. A port that makes a listed test pass turns the
+  job red until the line goes. A test that passes on some runs gets `# flaky`, which
+  drops the strictness, and with it any chance of that test failing on macOS.
+- A line that matches no collected test fails the run on every platform, so a
+  renamed test can't leave a dead line. The failure is a test item the hook appends,
+  not an exception: under xdist the hook runs in each worker, and an exception there
+  crashes the worker instead of reporting.
+- The check is off when pytest was given paths, since those collect part of the
+  suite. The hook tells by `config.args_source`: `ARGS` means the command line named
+  what to run, where a bare `pytest` collects from the folder it started in. Under
+  `-k` or `-m` the check's own item is deselected with the rest, so it is off there
+  too.
+- A missing list file reads as an empty list. Other tests run copies of this
+  conftest in projects of their own, which have no list. A list lost from the repo
+  still shows: every listed test then fails on macOS unexpected.
+- Slow listed tests still run, rather than taking `xfail(run=False)`. About half the
+  macOS job's 22 minutes goes to listed tests waiting out their deadlines, but
+  running them is the only way to learn that a port made one pass.
+- A test of something macOS has no equivalent of, such as PID namespaces or heavy's
+  speed probe (Linux-only by the owner's choice), takes `conftest.py`'s `linux_only`
+  skip instead of a line. The list is for what a port will fix.

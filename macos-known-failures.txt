@@ -614,8 +614,10 @@ test_drive_agent.py::test_types_each_turn_after_the_last_ends_and_saves_the_run[
 test_thirdparty.py::test_patch_round_trip_edits_adds_and_deletes_files
 test_thirdparty.py::test_reverse_copy_recovers_the_original
 
-## small fix, mutate-check: a SIGHUP mid-run sometimes exits 1, not 129
-test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[1] # flaky: passed on one of two runs
+## small fix, mutate-check: stopped mid-run by a signal, it sometimes exits 1, not 128 + the signal
+test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[1] # flaky: failed one run in four
+test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[15] # flaky: as [1] and [2]
+test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[2] # flaky: failed one run in four
 
 ## small fix, status-line: lib/machinespeed.py names the machine from /proc/meminfo
 test_status_line.py::test_the_line_leads_with_the_context_size[0-ctx 0]

@@ -33,6 +33,7 @@ gate = importlib.util.module_from_spec(spec)
 loader.exec_module(gate)
 import fifo  # from lib/, which loading the gate put on the path
 import passrecord
+import procinfo
 
 
 def run_hook(monkeypatch, capsys, command, tool="Bash", session=None):
@@ -1563,12 +1564,10 @@ def queues_or_warns(commit_run, lane):
 
 def group_ended(pgid):
     """Whether every process in group `pgid` has exited, a zombie counting as exited."""
-    for name in os.listdir("/proc"):
-        # State, parent, group; None or short when it exited while being read.
-        fields = fifo.stat_fields(name) if name.isdigit() else None
-        if fields and len(fields) > 2 and fields[0] != "Z" and int(fields[2]) == pgid:
-            return False
-    return True
+    return not any(
+        process.group == pgid and alive(pid)
+        for pid, process in procinfo.processes().items()
+    )
 
 
 def finishes(commit_run):
@@ -1902,11 +1901,8 @@ def test_a_check_whose_queued_work_takes_seconds_runs_beside_a_holder_on_quiet_c
 
 def alive(pid):
     """Whether pid runs: a zombie, ended but not yet reaped, doesn't."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[0] != "Z"
+    status = procinfo.status(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def test_a_seconds_check_past_the_limit_is_stopped_and_runs_again_in_the_queue(

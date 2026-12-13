@@ -7,6 +7,7 @@ then fails the test instead of signaling every session on the machine (#17).
 
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -18,6 +19,10 @@ from pathlib import Path
 import pytest
 
 from conftest import started_child
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import procinfo
+from procmatch import running
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "safekill"
 GUARD = Path(__file__).resolve().parent / "signal_guard_testing.py"
@@ -247,19 +252,29 @@ def test_a_shell_and_its_child_are_told_apart_in_the_refusal(shell_and_child) ->
     )
     assert f"(started by {shell})" in child_line
     assert "^" in result.stderr and "bgrun" in result.stderr
-    assert Path(f"/proc/{child}").exists() and Path(f"/proc/{shell}").exists()
+    assert running(child) and running(shell)
 
 
 def test_without_f_a_parent_and_child_are_marked_but_not_told_to_anchor(
     tmp_path,
 ) -> None:
     name = "t" + uuid.uuid4().hex[:12]  # a process name is at most 15 characters
-    script = tmp_path / name
-    script.write_text(
-        '#!/bin/bash\nif [ "$1" = child ]; then sleep 300; true; else "$0" child; true; fi\n'
-    )
-    script.chmod(0o755)
-    parent = subprocess.Popen([str(script)], start_new_session=True)
+    if procinfo.LINUX:  # Linux names a #! script's process for the script
+        script = tmp_path / name
+        script.write_text(
+            '#!/bin/bash\nif [ "$1" = child ]; then sleep 300; true; else "$0" child; true; fi\n'
+        )
+        script.chmod(0o755)
+        argv = [str(script)]
+    else:  # macOS names it for its interpreter, so this runs a copy of bash by the name
+        shell = tmp_path / name
+        shutil.copy(shutil.which("bash"), shell)
+        script = tmp_path / "script"
+        script.write_text(
+            'if [ "$1" = child ]; then sleep 300; true; else "$BASH" "$0" child; true; fi\n'
+        )
+        argv = [str(shell), str(script)]
+    parent = subprocess.Popen(argv, start_new_session=True)
     try:
         child = started_child(parent.pid, "child")
         result = safekill("--one", name)

@@ -1,8 +1,11 @@
 """What the tools know of processes: names, command lines, parents, states, start
 times, and which ones work in a folder.
 
-On Linux each fact is read from /proc. The backend is chosen once, at import, by
-whether /proc/self/stat exists.
+On Linux each fact is read from /proc. Elsewhere (macOS) it comes from `ps`, run with
+LC_ALL=C: a listing takes two calls, one for the fixed-width columns and one for the
+command lines, since a column that can hold spaces must come last; a single process's
+state takes one `ps -p`. The backend is chosen once, at import, by whether
+/proc/self/stat exists.
 
 Each process can be read or not: another user's may hide its facts, and any may exit
 mid-read. A fact that can't be read is left out, never guessed, so a caller that
@@ -10,6 +13,7 @@ spares some processes (the caller and its ancestors) spares no fewer than it sho
 """
 
 import os
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -17,6 +21,9 @@ from typing import NamedTuple
 LINUX = Path("/proc/self/stat").exists()
 PROC = Path("/proc")
 RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
+# Seconds a poll should leave between two status() calls: without /proc each one
+# spawns a ps, about 4 ms of CPU on GitHub's macOS runner.
+STATUS_INTERVAL = 0.0 if LINUX else 1.0
 
 
 class Unknown(OSError):
@@ -57,6 +64,11 @@ def _stat_fields(pid: int | str) -> list[bytes] | None:
 
 def processes() -> dict[int, Process]:
     """pid -> Process for every process whose name and command line can be read."""
+    if not LINUX:
+        return parse_listing(
+            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,ucomm="),
+            _ps("-ax", "-ww", "-o", "pid=,args="),
+        )
     found = {}
     for entry in PROC.iterdir():
         if not entry.name.isdigit():
@@ -76,28 +88,55 @@ def processes() -> dict[int, Process]:
 
 
 def status(pid: int) -> Status | None:
-    """`pid`'s state, or None when there is no such process or it can't be read."""
-    fields = _stat_fields(pid)
-    uptime = _read(PROC / "uptime")
-    if fields is None or uptime is None:
+    """`pid`'s state, or None when there is no such process. Raises OSError when it
+    exists but can't be read (a /proc that hides other users')."""
+    if not LINUX:
+        return parse_status(
+            _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
+        )
+    try:
+        stat = (PROC / str(pid) / "stat").read_bytes()
+        uptime = (PROC / "uptime").read_bytes()
+    except (FileNotFoundError, ProcessLookupError):
         return None
-    state = {b"Z": ZOMBIE, b"T": STOPPED}.get(fields[0], RUNNING)
+    fields = stat[stat.rindex(b")") + 2 :].split()
     start = fields[19]  # stat field 22, starttime, in clock ticks since boot
     age = max(0.0, float(uptime.split()[0]) - int(start) / os.sysconf("SC_CLK_TCK"))
-    return Status(int(fields[1]), int(fields[2]), state, start.decode(), age)
+    return Status(
+        int(fields[1]), int(fields[2]), _state(fields[0]), start.decode(), age
+    )
+
+
+def _state(code: bytes | str) -> str:
+    """RUNNING, STOPPED or ZOMBIE, from the state letter /proc/PID/stat or ps's stat
+    column starts with (ps adds flags after it)."""
+    letter = code[:1]
+    return (
+        ZOMBIE
+        if letter in (b"Z", "Z")
+        else STOPPED
+        if letter in (b"T", "T")
+        else RUNNING
+    )
 
 
 def ancestors(pid: int, listed: dict[int, Process]) -> set[int]:
-    """`pid`, its parent, its parent's parent and so on, from `listed`. The walk ends
-    at pid 0 or a loop, and on Linux at a process `listed` lacks or couldn't read,
-    as a failed read of /proc has always ended it."""
+    """`pid`, its parent, its parent's parent and so on, from `listed`, ending at pid 0
+    or a loop. On Linux the walk also ends at a process `listed` lacks or couldn't
+    read, as a failed read of /proc has always ended it. Elsewhere `listed` is one
+    snapshot of every process, so a missing link means the listing is broken: that
+    raises Unknown, since a caller sparing these processes would spare too few."""
     found = {pid}
-    while (process := listed.get(pid)) and process.parent:
-        if process.parent in found:
-            break
+    while True:
+        process = listed.get(pid)
+        if process is None:
+            if LINUX:
+                return found
+            raise Unknown(f"process {pid} is missing from the list of processes")
+        if not process.parent or process.parent in found:
+            return found
         found.add(process.parent)
         pid = process.parent
-    return found
 
 
 def inside(folder: Path) -> set[int]:
@@ -109,6 +148,76 @@ def inside(folder: Path) -> set[int]:
         for entry in PROC.iterdir()
         if entry.name.isdigit() and _any_inside((entry / "cwd", entry / "exe"), folder)
     }
+
+
+def _ps(*args: str) -> str:
+    """ps's output, in the C locale. A ps that fails other than by finding no such
+    process (exit 1 with nothing printed) raises Unknown."""
+    done = subprocess.run(
+        ["ps", *args],
+        capture_output=True,
+        env={**os.environ, "LC_ALL": "C"},
+        check=False,
+    )
+    out = done.stdout.decode(errors="replace")
+    if done.returncode and (done.returncode != 1 or out.strip()):
+        raise Unknown(
+            f"ps {' '.join(args)} failed: {done.stderr.decode(errors='replace').strip()}"
+        )
+    return out
+
+
+def parse_listing(fields: str, args: str) -> dict[int, Process]:
+    """The processes in two ps listings of every process, `-o pid=,ppid=,pgid=,stat=,ucomm=`
+    and `-ww -o pid=,args=`: those both hold, since a process that started or ended
+    between the two calls has half its facts. ucomm comes last because it may hold
+    spaces, and ps pads it to its 16 characters. ps writes an argument's newline,
+    tab or non-ASCII byte as an escape (`\\012`, `M-...`), so each process is one line.
+    A zombie's args read `<defunct>` and those of a process ps can't read `(NAME)`: as
+    on Linux for a process with no arguments, the command line is then `[NAME]`."""
+    command_lines = {}
+    for line in args.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit():
+            command_lines[int(pid)] = command.strip()
+    found = {}
+    for line in fields.splitlines():
+        parts = line.split(None, 4)
+        if (
+            len(parts) < 4
+            or not parts[0].isdigit()
+            or int(parts[0]) not in command_lines
+        ):
+            continue
+        pid, parent, group, state = parts[:4]
+        name = parts[4].rstrip() if len(parts) == 5 else ""
+        command = command_lines[int(pid)]
+        if not command or _state(state) == ZOMBIE or command == f"({name})":
+            command = f"[{name}]"
+        found[int(pid)] = Process(name, command, int(parent), int(group))
+    return found
+
+
+def parse_status(text: str) -> Status | None:
+    """A process's state from `ps -p PID -o ppid=,pgid=,stat=,etime=,lstart=`, None when
+    ps printed nothing (no such process). lstart, the start to the second
+    (`Sun Dec 13 22:18:45 2026`), comes last because it holds spaces."""
+    parts = text.split(None, 4)
+    if len(parts) < 5:
+        return None
+    parent, group, state, etime, start = parts
+    return Status(
+        int(parent), int(group), _state(state), start.strip(), _seconds(etime)
+    )
+
+
+def _seconds(etime: str) -> float:
+    """ps's etime, [[DD-]HH:]MM:SS, in seconds."""
+    days, _, clock = etime.rpartition("-")
+    seconds = 0
+    for part in clock.split(":"):
+        seconds = seconds * 60 + int(part)
+    return float(seconds + int(days or 0) * 86400)
 
 
 def _any_inside(links: Iterable[Path], folder: Path) -> bool:

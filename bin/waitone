@@ -20,7 +20,8 @@ Environment:
 
 Exit status: 0 the process exited (or had already exited, with --pid),
 1 nothing matched, 2 several matched (listed, waited for none),
-4 still running at --timeout. The process's own exit status is not
+4 still running at --timeout, 5 the processes couldn't be listed well enough
+to tell the caller's ancestors (macOS). The process's own exit status is not
 available, since it is not our child.
 """
 
@@ -31,7 +32,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from procmatch import command_line, exactly_one, shortened, wait_gone
+from procinfo import Unknown
+from procmatch import UNLISTED, command_line, exactly_one, shortened, wait_gone
 
 TIMED_OUT = 4
 
@@ -74,13 +76,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.pid is not None:
-        pid, cmdline = args.pid, command_line(args.pid) or "(not running)"
-    else:
-        found = exactly_one(args.pattern, args.full, "waitone")
-        if isinstance(found, int):
-            return found
-        pid, cmdline = found
+    try:
+        if args.pid is not None:
+            pid, cmdline = args.pid, command_line(args.pid) or "(not running)"
+        else:
+            found = exactly_one(args.pattern, args.full, "waitone")
+            if isinstance(found, int):
+                return found
+            pid, cmdline = found
+    except Unknown as error:
+        print(f"waitone: {error}", file=sys.stderr)
+        return UNLISTED
     cmdline = shortened(cmdline, args.pattern or "", args.full)
     if picked := os.environ.get("WAITONE_PICKED"):
         Path(picked).write_text(f"{pid}\n")

@@ -120,7 +120,8 @@ def test_a_command_line_with_newlines_stays_on_one_line(sleepers):
     result = safeps("-f", tag)
 
     assert listed_pids(result.stdout) == [target.pid]
-    assert "first line second line" in result.stdout
+    # Linux shows the newline as a space, macOS's ps as \012.
+    assert re.search(r"first line(?: |\\012)second line", result.stdout)
 
 
 def test_a_child_of_another_match_is_marked(shell_and_child):

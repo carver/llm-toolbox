@@ -47,7 +47,11 @@ class Status(NamedTuple):
     parent: int
     group: int
     state: str  # RUNNING, STOPPED or ZOMBIE
-    start: str  # the same for the process's whole life, different for a reused pid
+    # The same for the process's whole life. On Linux it is the start in clock ticks
+    # since boot, so a reused pid has another; macOS's ps tells it (lstart) to the
+    # second, so a pid reused within a second has the same one, a weaker guarantee
+    # lib/fifo.py must allow for before it relies on it.
+    start: str
     age: float  # seconds since it started
 
 

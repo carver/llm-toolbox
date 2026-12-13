@@ -460,3 +460,23 @@ def test_stops_its_process_without_waiting(tmp_path):
         grace=10,
     )
     assert (result.returncode, "1 passed" in result.stdout) == (0, True), result.stdout
+
+
+def test_without_proc_the_guard_opens_no_watch(suite):
+    """Where /proc is missing, as on macOS, the guard watches nothing rather than
+    pretend to: it sets no tag of its own (the run starts with an empty one, which a
+    watch would replace), and a test that leaves a process running passes."""
+    result = suite.run(
+        """
+import leftover_processes
+
+leftover_processes.PROC = Path(os.environ["NOTED_PIDS"]).with_name("no-proc")
+
+
+def test_leaks_unwatched():
+    assert os.environ[TAG] == ""
+    note(subprocess.Popen(["sleep", "300"], start_new_session=True).pid)
+""",
+        env={TAG: ""},
+    )
+    assert (result.returncode, "1 passed" in result.stdout) == (0, True), result.stdout

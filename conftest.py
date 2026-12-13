@@ -298,17 +298,18 @@ def started_child(parent: int, arg: str) -> int:
     copies of itself to run commands (pgrep, say), and it forks again before exec'ing
     each job; until they exec, those copies have the shell's argv and process name, so
     `arg` must be a whole argument only the real child has, not a piece of the shell's
-    command line. A child that exits while being read is skipped."""
-    children = Path(f"/proc/{parent}/task/{parent}/children")
+    command line, and hold no space, since the command line it is looked for in has
+    its arguments joined by spaces."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import procinfo
+
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        for pid in children.read_text().split():
-            try:
-                cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            if arg.encode() in cmdline.rstrip(b"\0").split(b"\0"):
-                return int(pid)
+        for pid, process in procinfo.processes().items():
+            if process.parent == parent and arg in process.cmdline.split():
+                return pid
         time.sleep(0.01)
     raise AssertionError(
         f"process {parent}'s child with argument {arg!r} never started"

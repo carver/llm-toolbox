@@ -14,7 +14,8 @@ shows it), command line, and "(started by PID)" when another match started
 it, such as the wrapper shell a background job was launched from.
 
 Exit status: 0 something matched, 1 nothing matched, 2 usage error (bad
-pattern). See also safekill and waitone.
+pattern), 5 the processes couldn't be listed well enough to tell the caller's
+ancestors (macOS). See also safekill and waitone.
 """
 
 import argparse
@@ -23,7 +24,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from procinfo import Unknown
 from procmatch import (
+    UNLISTED,
     clock,
     elapsed,
     matches,
@@ -52,11 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         found = matches(args.pattern, args.full)
+        if not found:
+            return none_matched(args.pattern, "safeps", args.full)
+        notes = started_by_notes(found)
     except re.error as e:
         parser.error(f"bad pattern {args.pattern!r}: {e}")
-    if not found:
-        return none_matched(args.pattern, "safeps", args.full)
-    notes = started_by_notes(found)
+    except Unknown as error:
+        print(f"safeps: {error}", file=sys.stderr)
+        return UNLISTED
     for pid, cmdline in sorted(found.items()):
         age = elapsed(pid)
         since = "?" if age is None else clock(age)

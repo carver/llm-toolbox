@@ -122,3 +122,106 @@ def test_a_process_working_in_a_folder_is_inside_it(tmp_path: Path) -> None:
     finally:
         process.kill()
         process.wait()
+
+
+def test_a_hashbang_script_is_named_for_itself_on_linux_and_its_interpreter_elsewhere(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "named-script"
+    script.write_text("#!/bin/bash\nsleep 300; true\n")
+    script.chmod(0o755)
+    process = subprocess.Popen([str(script)], start_new_session=True)
+    try:
+        wait_for(lambda: process.pid in procinfo.processes(), "the script listed")
+        name = procinfo.processes()[process.pid].name
+        assert name == ("named-script" if procinfo.LINUX else "bash"), name
+    finally:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+# The parsers of ps's output, on text GitHub's macOS runner printed (2026-12-13).
+
+FIELDS = """\
+    1     0     1 Ss   launchd         
+ 1942  1941  1006 S    Python          
+ 1949  1942  1949 S<s  my sleep        
+ 1950  1942  1950 S<s  a) b            
+ 1955  1942  1955 Z<   true            
+ 1964  1963  1963 S<   sleep           
+ 1966  1942  1006 R    ps              
+"""
+ARGS = """\
+    1 /sbin/launchd
+ 1942 /opt/homebrew/Cellar/python@3.15/3.15.2/bin/Python -u probe.py
+ 1949 /var/folders/jn/T/tmp2sutc0q_/my sleep 60
+ 1950 /var/folders/jn/T/tmp2sutc0q_/a) b 60
+ 1952 /opt/homebrew/bin/Python -c import time; time.sleep(60) a\\012b\\011c
+ 1955 <defunct>
+ 1964 (sleep)
+"""
+
+
+def test_a_listing_reads_names_with_spaces_and_parentheses() -> None:
+    listed = procinfo.parse_listing(FIELDS, ARGS)
+    assert listed[1949] == procinfo.Process(
+        "my sleep", "/var/folders/jn/T/tmp2sutc0q_/my sleep 60", 1942, 1949
+    )
+    assert listed[1950].name == "a) b"
+    assert listed[1] == procinfo.Process("launchd", "/sbin/launchd", 0, 1)
+
+
+def test_a_listing_holds_only_the_processes_both_calls_saw() -> None:
+    """1952 started after the first call, and 1966 is that call's own ps, gone by the
+    second."""
+    assert sorted(procinfo.parse_listing(FIELDS, ARGS)) == [
+        1,
+        1942,
+        1949,
+        1950,
+        1955,
+        1964,
+    ]
+
+
+def test_a_zombie_or_a_process_whose_arguments_ps_cant_read_has_its_name_bracketed() -> (
+    None
+):
+    listed = procinfo.parse_listing(FIELDS, ARGS)
+    assert listed[1955].cmdline == "[true]"
+    assert listed[1964].cmdline == "[sleep]"
+
+
+def test_an_escaped_newline_stays_on_the_command_line_as_ps_wrote_it() -> None:
+    fields = " 1952  1942  1952 S<s  Python          \n"
+    listed = procinfo.parse_listing(fields, ARGS)
+    assert listed[1952].cmdline.endswith("time.sleep(60) a\\012b\\011c")
+
+
+def test_a_long_command_line_is_read_whole() -> None:
+    fields = " 1951  1942  1951 S<s  Python          \n"
+    args = " 1951 /opt/homebrew/bin/Python -c pass " + "L" * 6000 + "TAIL\n"
+    assert procinfo.parse_listing(fields, args)[1951].cmdline.endswith(
+        "L" * 6000 + "TAIL"
+    )
+
+
+def test_a_status_reads_state_start_and_age() -> None:
+    zombie = procinfo.parse_status(
+        " 1942  1955 Z<   00:05 Sun Dec 13 22:18:45 2026    \n"
+    )
+    assert zombie == procinfo.Status(
+        1942, 1955, procinfo.ZOMBIE, "Sun Dec 13 22:18:45 2026", 5.0
+    )
+    stopped = procinfo.parse_status(
+        " 1942  1954 T<s  1-02:03:04 Sun Dec 13 22:18:45 2026\n"
+    )
+    assert stopped.state == procinfo.STOPPED
+    assert stopped.age == 86400 + 2 * 3600 + 3 * 60 + 4
+    assert (
+        procinfo.parse_status(" 1 1 Ss 01:02:03 Sun Dec 13 22:18:45 2026").age == 3723
+    )
+
+
+def test_a_status_of_no_such_process_is_none() -> None:
+    assert procinfo.parse_status("") is None

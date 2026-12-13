@@ -69,7 +69,7 @@ test_waitone.py::test_waits_for_a_pid_that_is_not_our_child
 test_wt_ship.py::test_remove_keeps_a_worktree_a_process_still_runs_in[local]
 test_wt_ship.py::test_remove_keeps_a_worktree_a_process_still_runs_in[push]
 
-## fifo start times: lib/fifo.py tells a live holder by its start time in /proc/PID/stat
+## fifo start times: lib/fifo.py tells a live holder by its start time in /proc/PID/stat, as do test helpers the port must move too: test_fifo.py's state(), test_wt_ship.py's start_time()
 test_fifo.py::test_a_front_entry_goes_ahead_of_ordinary_ones_after_earlier_front_ones
 test_fifo.py::test_a_holder_on_another_host_is_named_with_it_and_never_called_stopped
 test_fifo.py::test_a_terminal_stop_inside_the_lock_waits_for_its_release
@@ -183,6 +183,9 @@ test_agent_commit_gate.py::test_an_inherited_check_seconds_exit_reaches_no_check
 test_agent_commit_gate.py::test_an_unchanged_tree_skips_the_agent_check_it_already_passed
 test_agent_commit_gate.py::test_any_recorded_tree_of_heads_skips_the_check_not_only_the_last
 test_agent_commit_gate.py::test_check_base_is_the_nearest_commit_that_passed
+# test_git_isolation.py runs the next test in an inner pytest: when a port fixes it,
+# test_git_isolation fails too, on an XPASS(strict) buried in its output, and passes
+# again with it once the line is deleted.
 test_agent_commit_gate.py::test_commit_all_checks_what_it_commits
 test_agent_commit_gate.py::test_each_check_run_goes_on_the_repos_timings_record
 test_agent_commit_gate.py::test_each_way_to_name_the_target_finds_it[stdin]
@@ -498,23 +501,12 @@ test_wt_ship.py::test_the_default_check_is_the_repos_agent_pre_commit
 test_wt_ship.py::test_the_recheck_gets_the_main_tip_it_rebased_onto_as_check_base
 test_wt_ship.py::test_the_tips_check_gets_the_branchs_tip_as_check_base
 
-## heavy's load source: how busy the cores are and the free memory come from /proc/stat and /proc/meminfo
-test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes0-736-11h55m]
-test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes1-736-12h01m]
-test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes2-806-11h55m]
-test_commitcheck.py::test_after_a_pause_the_failure_isnt_put_down_to_load
-test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes0-True-2-31]
-test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes1-False-2-601]
-test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes2-True-202-211]
-
 ## small fix, .githooks/pre-commit: runs GNU sed, which macOS lacks
 test_dev_hooks.py::test_a_staged_shell_script_with_an_early_reader_under_pipefail_is_refused
 test_dev_hooks.py::test_the_lint_reads_whats_staged_not_the_work_tree
 
 ## small fix, apply-edits: macOS's /bin/sh is bash, which parses what a POSIX sh refuses
 test_apply_edits.py::test_a_bash_array_breaks_only_an_sh_script[#!/bin/sh-True]
-
-## small fix, ci-status: imports datetime.UTC, which the system's python3 (3.9 on macOS) lacks
 
 ## small fix, drive-agent: finds transcripts with GNU find's -printf, and a tmux server's tree in /proc
 test_drive_agent.py::test_a_codex_answer_that_starts_like_markup_is_still_the_answer
@@ -550,12 +542,19 @@ test_drive_agent.py::test_types_each_turn_after_the_last_ends_and_saves_the_run[
 test_thirdparty.py::test_patch_round_trip_edits_adds_and_deletes_files
 test_thirdparty.py::test_reverse_copy_recovers_the_original
 
-## small fix, mutate-check: stopped mid-run by a signal, it sometimes exits 1, not 128 + the signal
+## mutate-check: stopped mid-run by a signal, a test sometimes sees exit 1, not 128 + the signal; cause not yet diagnosed, the tool or the test's timing. Non-strict, so these can't fail on macOS
 test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[1] # flaky: failed one run in four
 test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[15] # flaky: as [1] and [2]
 test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[2] # flaky: failed one run in four
 
-## small fix, status-line: lib/machinespeed.py names the machine from /proc/meminfo
+## small fix, lib/machinespeed.py: names the machine from /proc/meminfo, for status-line and commitcheck's pause check
+test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes0-736-11h55m]
+test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes1-736-12h01m]
+test_commitcheck.py::test_a_failure_across_a_gap_in_the_probes_says_the_vm_was_paused[minutes2-806-11h55m]
+test_commitcheck.py::test_after_a_pause_the_failure_isnt_put_down_to_load
+test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes0-True-2-31]
+test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes1-False-2-601]
+test_commitcheck.py::test_no_pause_is_claimed_without_a_gap_while_the_check_ran[minutes2-True-202-211]
 test_status_line.py::test_the_line_leads_with_the_context_size[0-ctx 0]
 test_status_line.py::test_the_line_leads_with_the_context_size[1000-ctx 1k]
 test_status_line.py::test_the_line_leads_with_the_context_size[1240000-ctx 1.2M]

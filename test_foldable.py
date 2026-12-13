@@ -1,7 +1,6 @@
 """lib/foldable.py: which commits of a batch only refine code an earlier one added.
 build-state's and wt-ship's tests cover what they do with the answer."""
 
-import os
 import shutil
 import subprocess
 import sys
@@ -366,12 +365,35 @@ def test_a_repos_blame_ignore_revs_file_is_not_applied(repo):
     assert refine in flagged()
 
 
+def commit_in_index(repo, message, path: bytes, text: str) -> str:
+    """Commit `text` at `path` through git's index alone, leaving the work tree be:
+    macOS's file system refuses a name that isn't UTF-8. Returns the commit."""
+    sha = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo,
+        input=text.encode(),
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(
+        ["git", "update-index", "-z", "--add", "--index-info"],
+        cwd=repo,
+        input=b"100644 " + sha + b"\t" + path + b"\0",
+        check=True,
+    )
+    git(repo, "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
 def test_a_path_that_isnt_utf8_is_handled(repo):
     branch(repo)
-    name = os.fsdecode(b"caf\xe9.txt")
-    write_commit(repo, "Add a file", {name: feature_lines("cafe")})
-    fix = write_commit(
-        repo, "Fix it", {name: edit(repo, name, "cafe part 2\n", "cafe part two\n")}
+    name = b"caf\xe9.txt"
+    commit_in_index(repo, "Add a file", name, feature_lines("cafe"))
+    fix = commit_in_index(
+        repo,
+        "Fix it",
+        name,
+        feature_lines("cafe").replace("cafe part 2\n", "cafe part two\n"),
     )
 
     assert fix in flagged()

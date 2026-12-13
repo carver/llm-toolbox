@@ -11,12 +11,17 @@ load average `heavy waits --until-quiet` reads before a rerun is a file too
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent / "bin" / "heavy-bench"
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "lib"))
+import cores
+
+SCRIPT = ROOT / "bin" / "heavy-bench"
 FIELDS = [
     "variant",
     "round",
@@ -38,7 +43,7 @@ HIGH_LOAD = "5.00 5.00 5.00 9/100 1\n"
 
 
 def proc_stat(busy_on_first):
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     lines = ["cpu  0 0 0 0 0 0 0 0"]
     for cpu in cpus:
         user = busy_on_first if cpu == cpus[0] else 0

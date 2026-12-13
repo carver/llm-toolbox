@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from conftest import (
+    linux_only,
     path_without,
     saved_command,
     wait_or_warn,
@@ -1742,19 +1743,32 @@ def test_a_check_that_asks_for_the_queue_waits_its_turn_then_runs_in_it(
     assert "outside heavy's queue" not in err
 
 
-def test_the_run_outside_the_queue_gets_one_core_and_one_cargo_job(installed):
+@linux_only("CPU affinity: it checks where the run is pinned")
+def test_the_run_outside_the_queue_is_pinned_to_one_core(installed):
     light_check(
         installed,
         'sed -n "s/^Cpus_allowed_list:[[:space:]]*/cores-/p" /proc/$$/status'
-        ' >> "$(git rev-parse --git-dir)/ran"\n'
+        ' >> "$(git rev-parse --git-dir)/ran"',
+    )
+
+    run = commit(installed)
+
+    assert run.returncode == 0, run.stderr
+    _, _, cores = ran(installed)
+    assert cores == f"cores-{max(os.sched_getaffinity(0))}"  # the last it may use
+
+
+def test_the_run_outside_the_queue_gets_one_cargo_job(installed):
+    # Where the system can't pin it, as on macOS, this alone keeps a build small.
+    light_check(
+        installed,
         'echo "jobs-${CARGO_BUILD_JOBS:-unset}" >> "$(git rev-parse --git-dir)/ran"',
     )
 
     run = commit(installed)
 
     assert run.returncode == 0, run.stderr
-    _, _, cores, jobs = ran(installed)
-    assert cores == f"cores-{max(os.sched_getaffinity(0))}"  # the last it may use
+    _, _, jobs = ran(installed)
     assert jobs == "jobs-1"
 
 
@@ -1970,7 +1984,7 @@ def test_a_seconds_check_in_a_nested_job_has_no_limit(tmp_path, monkeypatch, cap
 
     @contextmanager
     def nested(**_asked):
-        cpus = sorted(os.sched_getaffinity(0))
+        cpus = sorted(gate.cores.allowed())
         yield gate.heavyqueue.Job(cpus, dict(os.environ), nested=True)
 
     monkeypatch.setattr(gate.heavyqueue, "turn", nested)

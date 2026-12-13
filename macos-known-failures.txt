@@ -1,0 +1,8 @@
+# Tests that fail on macOS today, one pytest node id a line. On macOS, conftest.py
+# marks each xfail(strict=True): the macOS job (.github/workflows/macos.yml) stays
+# green while they fail and turns red when one passes, until its line is deleted.
+# A line that matches no test fails the run on every platform.
+#
+# Each `## ` heading names the port that will remove the lines under it, and why they
+# fail; the heading is the xfail reason. A test of something macOS has no equivalent
+# of takes conftest.py's `linux_only` mark instead of a line here.

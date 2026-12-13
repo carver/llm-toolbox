@@ -1,0 +1,44 @@
+# Throwaway probe: the whole suite on macOS beside Ubuntu as the control, to see which
+# tests fail only on macOS. Not for landing.
+name: macOS probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y -q ripgrep
+      - if: runner.os == 'macOS'
+        run: brew install ripgrep
+      - name: Platform
+        run: |
+          uname -a
+          python3 --version
+          bash --version | head -1
+          which -a python3 git rg tmux gh flock timeout setsid pgrep crontab || true
+      - name: Suite
+        run: |
+          uv run -q --no-project --with-requirements requirements-dev.txt \
+            pytest -q -p no:cacheprovider -rfE --junitxml=junit.xml
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ matrix.os }}
+          path: junit.xml
+          retention-days: 7

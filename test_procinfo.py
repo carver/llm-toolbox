@@ -300,6 +300,31 @@ def test_a_status_that_doesnt_parse_is_unknown(text: str) -> None:
         procinfo.parse_status(text)
 
 
+def test_a_name_holding_a_newline_and_fields_is_unknown() -> None:
+    """ps prints ucomm as it is: on the runner an executable named
+    `a\\n4242 1 1 S 1 x` gave its line, ending in `a`, then the line `4242 1 1 S 1 x`
+    (captured from a listing without lstart; with it, the first line was as here).
+    Sixteen characters can't forge a whole line with lstart in it."""
+    forged = (
+        " 1949  1924  1949 S<s  00:01 Sun Dec 13 23:34:17 2026     a\n4242 1 1 S 1 x\n"
+    )
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(FIELDS + forged, ARGS)
+
+
+@pytest.mark.parametrize("listing", ["fields", "args"])
+def test_a_pid_listed_twice_is_unknown(listing: str) -> None:
+    """Constructed: a second line for this test's parent, 1789, as a forged one would
+    give it, with parent 1 to end the walk early."""
+    fields, args = FIELDS, ARGS
+    if listing == "fields":
+        fields += " 1789     1     1 S<   00:02 Sun Dec 13 23:35:37 2026     Python\n"
+    else:
+        args += " 1789 Sun Dec 13 23:35:37 2026     /bin/sh\n"
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(fields, args)
+
+
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 

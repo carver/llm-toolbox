@@ -14,7 +14,7 @@ spares some processes (the caller and its ancestors) spares no fewer than it sho
 
 import os
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -222,18 +222,22 @@ def parse_listing(fields: str, args: str) -> dict[int, Process]:
     as itself, so each process is one line, and the escapes can't be undone.
     A zombie's args read `<defunct>` and those of a process ps can't read `(NAME)`: as
     on Linux for a process with no arguments, the command line is then `[NAME]`.
-    A line that doesn't parse raises Unknown: dropping it could drop an ancestor."""
+    A line that doesn't parse raises Unknown: dropping it could drop an ancestor. So
+    does a pid on two lines of one listing: ps prints ucomm unescaped, so a name may
+    hold a newline, and the line after it could pose as another process's."""
     command_lines = {}
     for line in args.splitlines():
         if line.strip():
             pid, *start, command = _columns(line, 1 + LSTART)
-            command_lines[_number(pid)] = (start, command.strip())
+            command_lines[_once(pid, command_lines)] = (start, command.strip())
     found = {}
+    seen: set[int] = set()
     for line in fields.splitlines():
         if not line.strip():
             continue
         pid, parent, group, state, etime, *start, name = _columns(line, 5 + LSTART)
-        started, command = command_lines.get(_number(pid), (None, ""))
+        seen.add(_once(pid, seen))
+        started, command = command_lines.get(int(pid), (None, ""))
         if started != start:
             continue
         name = name.rstrip()
@@ -267,6 +271,14 @@ def _columns(line: str, fixed: int) -> list[str]:
     if len(parts) < fixed:
         raise Unknown(f"ps printed a line that doesn't parse: {line.strip()[:80]!r}")
     return parts + [""] * (fixed + 1 - len(parts))
+
+
+def _once(pid: str, listed: Container[int]) -> int:
+    """`pid` as a number, after checking `listed` doesn't hold it yet."""
+    number = _number(pid)
+    if number in listed:
+        raise Unknown(f"ps listed process {number} twice")
+    return number
 
 
 def _number(text: str) -> int:

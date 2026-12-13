@@ -165,7 +165,9 @@ def stop_group(proc, wait=None):
     """Stop the process group proc leads: SIGTERM and SIGCONT, since a stopped group
     can't act on SIGTERM, then SIGKILL after HEAVY_GRACE seconds. What
     wait(timeout) returned once proc ended: proc.wait by default, or a caller's
-    communicate, to keep proc's output."""
+    communicate, to keep proc's output. A group with nothing left to signal is done
+    with: Linux says so with ESRCH, macOS with EPERM once every process in it has
+    exited and waits to be reaped, as right after the SIGTERM."""
     if wait is None:
 
         def wait(timeout):
@@ -179,7 +181,7 @@ def stop_group(proc, wait=None):
             return wait(grace)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass  # nothing left in the group, so proc has ended
     return wait(None)
 

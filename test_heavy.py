@@ -470,6 +470,23 @@ def test_without_affinity_every_core_may_be_used_and_nothing_is_pinned(monkeypat
     assert cores.pin({0}) is False
 
 
+def test_stopping_a_group_whose_processes_all_exited_returns_their_status(
+    monkeypatch,
+):
+    # macOS's killpg answers EPERM, not ESRCH, for a group whose processes have all
+    # exited and wait to be reaped, as right after the SIGTERM; only macOS can
+    # produce one, so here killpg says it.
+    proc = subprocess.Popen(["sh", "-c", "exit 3"], process_group=0)
+    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)  # exited, not reaped
+
+    def refused(_pgid, _signum):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(heavyqueue.os, "killpg", refused)
+
+    assert heavyqueue.stop_group(proc) == 3
+
+
 @pytest.mark.parametrize(
     ("cpus", "text"),
     [

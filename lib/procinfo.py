@@ -179,9 +179,7 @@ def inside(folder: Path) -> set[int]:
     if not LINUX:
         return {
             pid
-            for pid, paths in parse_lsof(
-                _lsof("-u", str(os.getuid()), "-d", "cwd,txt")
-            ).items()
+            for pid, paths in _lsof("-u", str(os.getuid()), "-d", "cwd,txt").items()
             if any(Path(path).is_relative_to(folder) for path in paths)
         }
     return {
@@ -272,8 +270,7 @@ def using(folder: Path) -> dict[int, list[str]]:
     prefix = f"{folder.resolve()}/"
     found = {}
     if not LINUX:
-        listed = parse_lsof(_lsof("-u", str(os.getuid())), files=True)
-        for pid, paths in listed.items():
+        for pid, paths in _lsof("-u", str(os.getuid()), files=True).items():
             if inside := [path for path in paths if path.startswith(prefix)]:
                 found[pid] = inside
         return found
@@ -298,19 +295,22 @@ def using(folder: Path) -> dict[int, list[str]]:
     return found
 
 
-def _lsof(*args: str) -> str:
-    """`lsof -w -a ARGS -Fpfn`'s output. One that fails and prints nothing raises
-    Unknown; lsof exits 1 when one of several selections finds nothing."""
-    done = subprocess.run(
+def _lsof(*args: str, files: bool = False) -> dict[int, list[str]]:
+    """`lsof -w -a ARGS -Fpfn`, parsed (parse_lsof), without lsof itself, which lists
+    its own folder, inherited from the caller. One that fails and prints nothing
+    raises Unknown; lsof exits 1 when one of several selections finds nothing."""
+    lsof = subprocess.Popen(
         ["lsof", "-w", "-a", *args, "-Fpfn"],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         env={**os.environ, "LC_ALL": "C"},
-        check=False,
     )
-    out = done.stdout.decode(errors="replace")
-    if done.returncode and not out:
-        raise Unknown(f"lsof failed: {done.stderr.decode(errors='replace').strip()}")
-    return out
+    out, err = lsof.communicate()
+    if lsof.returncode and not out:
+        raise Unknown(f"lsof failed: {err.decode(errors='replace').strip()}")
+    found = parse_lsof(out.decode(errors="replace"), files)
+    found.pop(lsof.pid, None)
+    return found
 
 
 def parse_lsof(text: str, files: bool = False) -> dict[int, list[str]]:

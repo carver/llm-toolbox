@@ -275,6 +275,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import commitcheck
+import cores
 import heavyqueue
 import maintree
 import passrecord
@@ -792,10 +793,10 @@ def check_env(env, base):
 def on_one_core():
     """Pin this process, and so the check it starts, to the last core it may use, so
     a build the check starts outside the queue by mistake can't load the machine; its
-    cores come back after."""
-    cores = os.sched_getaffinity(0)
+    cores come back after. Where the system can't pin, the run goes on unpinned."""
+    before = cores.allowed()
     try:
-        os.sched_setaffinity(0, {max(cores)})
+        pinned = cores.pin({max(before)})
     except OSError as error:
         print(
             f"agent-commit-gate: can't pin to one core ({error.strerror}), so the run"
@@ -807,8 +808,9 @@ def on_one_core():
     try:
         yield
     finally:
-        with suppress(OSError):
-            os.sched_setaffinity(0, cores)
+        if pinned:
+            with suppress(OSError):
+                cores.pin(before)
 
 
 class Run(NamedTuple):

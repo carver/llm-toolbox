@@ -83,7 +83,7 @@ def sharing(box):
     Below 4 cores no sharer fits by history (a holder's core and a sharer's are more
     than SHARE_FIT of 2), and the tests' own workers keep the cores too busy to fit
     by idleness, as on a 2-core CI runner."""
-    if len(os.sched_getaffinity(0)) < 4:
+    if len(cores.allowed()) < 4:
         pytest.skip("needs at least 4 CPUs to share")
     tmp_path, _, env = box
     meminfo(tmp_path / "meminfo", 16)
@@ -321,12 +321,13 @@ def test_stopping_a_waiting_job_leaves_the_queue(box, background, stop):
 
 
 def affinity_of(tmp_path, name):
-    """A command that writes its CPUs to a file, then runs until released."""
+    """A command that writes its CPUs to a file (none where the system has no CPU
+    affinity), then runs until released."""
     out, release = tmp_path / f"{name}.cpus", tmp_path / f"{name}.release"
     script = tmp_path / f"{name}.py"
     script.write_text(
         "import os, pathlib, time\n"
-        f"cpus = sorted(os.sched_getaffinity(0))\n"
+        f"cpus = {REPORT_CORES} or []\n"
         f"pathlib.Path({str(out)!r}).write_text(' '.join(map(str, cpus)))\n"
         f"while not pathlib.Path({str(release)!r}).exists():\n"
         "    time.sleep(0.05)\n"
@@ -334,6 +335,7 @@ def affinity_of(tmp_path, name):
     return [sys.executable, str(script)], out, release
 
 
+@linux_only("CPU affinity: it checks where each job is pinned")
 def test_a_long_job_gets_a_quarter_of_the_cores_and_a_normal_job_the_rest(
     box, background
 ):
@@ -360,6 +362,7 @@ def test_a_long_job_gets_a_quarter_of_the_cores_and_a_normal_job_the_rest(
     assert normal_out.read_text().split() == [str(c) for c in rest]
 
 
+@linux_only("CPU affinity: it checks where the job is pinned")
 def test_a_normal_job_alone_gets_every_core(box):
     tmp_path, _, env = box
     command, out, release = affinity_of(tmp_path, "solo")
@@ -440,6 +443,31 @@ def test_busy_counts_the_named_cores_from_two_snapshots():
     assert cores.busy(before, after, [0]) == pytest.approx(0.8)
     assert cores.busy(before, after, [1]) == pytest.approx(0.0)
     assert cores.busy(before, after, [0, 1]) == pytest.approx(40 / 150)
+
+
+@linux_only("CPU affinity")
+def test_the_cores_a_process_may_use_are_its_affinity_set():
+    assert cores.allowed() == os.sched_getaffinity(0)
+
+
+@linux_only("CPU affinity")
+def test_pin_keeps_this_process_to_the_cores_named():
+    before = os.sched_getaffinity(0)
+    last = max(before)
+    try:
+        assert cores.pin({last}) is True
+        assert os.sched_getaffinity(0) == {last}
+    finally:
+        os.sched_setaffinity(0, before)
+
+
+def test_without_affinity_every_core_may_be_used_and_nothing_is_pinned(monkeypatch):
+    # macOS has neither call; on Linux take them away to run the same branch.
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.delattr(os, "sched_setaffinity", raising=False)
+
+    assert cores.allowed() == set(range(os.cpu_count()))
+    assert cores.pin({0}) is False
 
 
 @pytest.mark.parametrize(
@@ -627,6 +655,7 @@ def test_a_second_signal_while_stopping_still_ends_the_command(box, background):
     assert not held(tmp_path)
 
 
+@linux_only("CPU affinity: it checks where each job is pinned")
 def test_a_long_and_a_normal_job_starting_together_never_share_cores(box, background):
     tmp_path, busy, _ = box
     cpus = sorted(os.sched_getaffinity(0))
@@ -721,10 +750,21 @@ def test_status_shows_how_long_jobs_ran_and_waited_and_the_holders_cores(
     for proc in (a, waiter):
         finish(proc)
 
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     text = shown.stdout
     assert "running for 0m" in text and "waiting for 0m" in text, text
     assert f"on cores {cpus[0]}-{cpus[-1]}" in text, text
+
+
+# A job's report gives its cores and oom_score_adj where the system has them, else
+# None: macOS has neither CPU affinity nor an OOM score.
+REPORT_CORES = (
+    "sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None"
+)
+REPORT_OOM = (
+    "int(pathlib.Path('/proc/self/oom_score_adj').read_text())"
+    " if pathlib.Path('/proc/self/oom_score_adj').exists() else None"
+)
 
 
 def job_report(tmp_path, name):
@@ -736,9 +776,9 @@ def job_report(tmp_path, name):
         "import json, os, pathlib, time\n"
         "report = {\n"
         "    'nice': os.nice(0),\n"
-        "    'oom': int(pathlib.Path('/proc/self/oom_score_adj').read_text()),\n"
+        f"    'oom': {REPORT_OOM},\n"
         "    'jobs': os.environ.get('CARGO_BUILD_JOBS'),\n"
-        "    'cores': sorted(os.sched_getaffinity(0)),\n"
+        f"    'cores': {REPORT_CORES},\n"
         "}\n"
         f"pathlib.Path({str(out)!r}).write_text(json.dumps(report))\n"
         f"while not pathlib.Path({str(release)!r}).exists():\n"
@@ -772,13 +812,10 @@ def usual_cores(status_text, needle):
     return float(found.group(1)) if found else None
 
 
-# macOS has no sched_getaffinity: take every core, so the module imports there and the
-# tests that don't run a job can pass.
-CPUS = (
-    sorted(os.sched_getaffinity(0))
-    if hasattr(os, "sched_getaffinity")
-    else list(range(os.cpu_count()))
-)
+CPUS = sorted(cores.allowed())
+# What a job's report shows for its cores and its OOM score, where the system has them.
+PINNED = CPUS if hasattr(os, "sched_getaffinity") else None
+OOM_FIRST = 1000 if Path("/proc/self/oom_score_adj").exists() else None
 BASE_NICE = os.nice(0)
 
 
@@ -806,8 +843,8 @@ def test_a_waiter_whose_history_fits_shares_the_lane_at_nice_10(
     held, shared = report(holder[1]), report(sharer[1])
     assert held["nice"] == BASE_NICE and held["jobs"] == str(len(CPUS))
     assert shared["nice"] == max(BASE_NICE, 10)
-    assert shared["oom"] == 1000
-    assert shared["cores"] == CPUS
+    assert shared["oom"] == OOM_FIRST
+    assert shared["cores"] == PINNED
     # 75% of the cores, less the holder's usual core (its cores are idle).
     assert shared["jobs"] == str(max(1, math.floor(0.75 * len(CPUS) - 1)))
     assert "sharing at nice 10" in shown, shown
@@ -1030,6 +1067,7 @@ def test_alone_inside_a_job_says_it_does_nothing(box):
     assert "--alone does nothing" in done.stderr
 
 
+@linux_only("CPU affinity: it checks where each job is pinned")
 def test_while_a_long_job_waits_the_next_normal_job_leaves_it_its_quarter(
     box, background
 ):
@@ -1809,8 +1847,8 @@ def env_report(tmp_path, name):
         "report = {\n"
         "    'slot': os.environ.get('HEAVY_SLOT', 'unset'),\n"
         "    'jobs': os.environ.get('CARGO_BUILD_JOBS'),\n"
-        "    'cores': sorted(os.sched_getaffinity(0)),\n"
-        "    'oom': int(pathlib.Path('/proc/self/oom_score_adj').read_text()),\n"
+        f"    'cores': {REPORT_CORES},\n"
+        f"    'oom': {REPORT_OOM},\n"
         "    'nice': os.nice(0),\n"
         "}\n"
         f"pathlib.Path({str(out)!r}).write_text(json.dumps(report))\n"
@@ -1852,7 +1890,11 @@ def test_a_quick_job_on_quiet_cores_runs_at_once_beside_the_holder(
     assert still, "the holder kept its slot"
     assert entries(tmp_path) == []
     ran = report(out)
-    assert (ran["jobs"], ran["cores"], ran["oom"]) == (str(len(CPUS)), CPUS, 1000)
+    assert (ran["jobs"], ran["cores"], ran["oom"]) == (
+        str(len(CPUS)),
+        PINNED,
+        OOM_FIRST,
+    )
     # Niced as a sharer is, so the holder keeps the cores both want.
     assert ran["nice"] == max(BASE_NICE, 10)
 
@@ -2222,7 +2264,7 @@ def test_an_empty_entry_a_crash_left_holds_no_job_up(box):
 def proc_stat(busy_on_first):
     """A /proc/stat whose first core of this process's has `busy_on_first` user ticks
     and every core 1000 idle ones."""
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     lines = ["cpu  0 0 0 0 0 0 0 0"]
     for cpu in cpus:
         user = busy_on_first if cpu == cpus[0] else 0
@@ -2339,7 +2381,7 @@ def usual_speed(box):
     probe = tmp_path / "probe"
     probe.write_text("0.01\n")
     env = env | {"HEAVY_SPEED_PROBE": str(probe)}
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     when = datetime.now(UTC).isoformat(timespec="seconds")
     line = f"{when}\t0.01\t0.01\t-\t{cores.span(cpus)}\t{cpus[0]}\t0.00\tfake\t-\n"
     path = machinespeed.speed_file()
@@ -2432,7 +2474,7 @@ def test_an_alone_job_names_the_time_the_host_stole(box):
     tmp_path, _, env = box
     stat, after = tmp_path / "stat", tmp_path / "stat.after"
     stat.write_text(proc_stat(0))
-    first = min(os.sched_getaffinity(0))
+    first = min(cores.allowed())
     after.write_text(
         proc_stat(0).replace(
             f"cpu{first} 0 0 0 1000 0 0 0 0", f"cpu{first} 0 0 0 1000 0 0 0 500"

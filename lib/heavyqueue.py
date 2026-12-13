@@ -538,7 +538,7 @@ class Job:
         if not self.nested and os.getpriority(os.PRIO_PROCESS, 0) <= 0:
             start_sccache()
         try:
-            os.sched_setaffinity(0, self.cpus)
+            cores.pin(self.cpus)
         except OSError as error:
             note(
                 f"heavy: can't pin to cores {span(self.cpus)} ({error.strerror}),"
@@ -656,10 +656,10 @@ def turn(
     if inside_job():
         if alone:
             note("heavy: --alone does nothing inside a job, which runs at once.")
-        yield Job(sorted(os.sched_getaffinity(0)), dict(os.environ), nested=True)
+        yield Job(sorted(cores.allowed()), dict(os.environ), nested=True)
         return
     joined = time.time()
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     lane = "long" if long and split(cpus) else "normal"
     here = folder_now()
     known_as = None if here is None else heavyhistory.key(here, command)
@@ -1174,8 +1174,9 @@ class Waiter:
 
 def status():
     """Each lane's cores and how busy they are, its holder and sharer, and its waiters
-    in order, with each one's usual cores when its history has them."""
-    cpus = sorted(os.sched_getaffinity(0))
+    in order, with each one's usual cores when its history has them; last, where the
+    system can't pin, a line saying the jobs aren't pinned."""
+    cpus = sorted(cores.allowed())
     parts = split(cpus)
     history = heavyhistory.History(base())
 

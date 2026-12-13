@@ -305,15 +305,15 @@ def taken(cpus):
         return min(cpus), load, float(words[0]), float(words[0])
     vcpu, load = moment(cpus)
     stat = os.environ.get("HEAVY_STAT") or "/proc/stat"
-    before = os.sched_getaffinity(0)
-    os.sched_setaffinity(0, {vcpu})
+    before = cores.allowed()
+    cores.pin({vcpu})
     try:
         start, own = cores.snapshot(stat), time.process_time()
         wall, process = probe()
         own = (time.process_time() - own) * os.sysconf("SC_CLK_TCK")
         during = cores.load(start, cores.snapshot(stat), own)
     finally:
-        os.sched_setaffinity(0, before)
+        cores.pin(before)
     if during is not None:
         load = during[0] if load is None else max(load, during[0])
     return vcpu, load, wall, process

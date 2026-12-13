@@ -765,7 +765,13 @@ def usual_cores(status_text, needle):
     return float(found.group(1)) if found else None
 
 
-CPUS = sorted(os.sched_getaffinity(0))
+# macOS has no sched_getaffinity: take every core, so the module imports there and the
+# tests that don't run a job can pass.
+CPUS = (
+    sorted(os.sched_getaffinity(0))
+    if hasattr(os, "sched_getaffinity")
+    else list(range(os.cpu_count()))
+)
 BASE_NICE = os.nice(0)
 
 

@@ -513,7 +513,9 @@ def alert_state(**state):
 
 def first_cell(index=0):
     """The kept usual times' key for the job's first core under load bucket index."""
-    return f"{min(os.sched_getaffinity(0))}:{index}"
+    # macOS has no sched_getaffinity; core 0 lets the module import there.
+    first = min(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 0
+    return f"{first}:{index}"
 
 
 def test_a_probe_is_judged_against_the_usual_time_machine_speed_kept(tmp_path, probe):

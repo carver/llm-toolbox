@@ -27,10 +27,15 @@ def allowed():
     return set(range(os.cpu_count() or 1))
 
 
+def pinnable():
+    """Whether the system has CPU affinity, so pin can pin."""
+    return hasattr(os, "sched_setaffinity")
+
+
 def pin(cpus):
     """Pin this process, and what it starts next, to cpus where the system has CPU
     affinity: whether it did. OSError where it has but refuses."""
-    if not hasattr(os, "sched_setaffinity"):
+    if not pinnable():
         return False
     os.sched_setaffinity(0, cpus)
     return True

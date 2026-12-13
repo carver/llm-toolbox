@@ -186,6 +186,24 @@ def heavy_span(cpus):
     return ",".join(map(str, cpus))
 
 
+def test_where_no_core_can_be_pinned_the_speed_is_unknown_and_unprobed(monkeypatch):
+    # As on macOS: the probe is judged per vCPU, so it needs one to itself.
+    monkeypatch.setattr(machinespeed.cores, "pinnable", lambda: False)
+    monkeypatch.setenv("HEAVY_SPEED_AFTER_EXIT", "1")
+    started = []
+    monkeypatch.setattr(
+        machinespeed.subprocess, "Popen", lambda *args, **_: started.append(args)
+    )
+
+    assert machinespeed.measure(sorted(machinespeed.cores.allowed())) == (
+        machinespeed.Reading(None)
+    )
+    machinespeed.probe_after_exit(sorted(machinespeed.cores.allowed()))
+
+    assert speed_lines() == []
+    assert started == []
+
+
 def probe_line(seconds=0.01, factor="-", age=0, vcpu=None, load="0.00", mark="probe"):
     """A speed file line: a probe that took seconds, age seconds ago, on vcpu (the
     job's first core, where a faked probe runs) under load, judged at factor."""

@@ -225,3 +225,33 @@ def test_a_status_reads_state_start_and_age() -> None:
 
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
+
+
+LSOF = """\
+p1949
+fcwd
+n/Users/runner/work/llm-toolbox/llm-toolbox
+ftxt
+n/private/var/folders/jn/T/tmp2sutc0q_/my sleep
+ftxt
+n/usr/lib/dyld
+p1956
+fcwd
+n/private/var/folders/jn/T/tmp2sutc0q_/gone
+ftxt
+n/bin/sleep
+ftxt
+n/usr/lib/dyld
+ftxt
+n/private/var/folders/jn/T/tmp2sutc0q_/lib.dylib
+"""
+
+
+def test_lsof_gives_each_process_its_folder_and_executable_not_its_libraries() -> None:
+    assert procinfo.parse_lsof(LSOF) == {
+        1949: [
+            "/Users/runner/work/llm-toolbox/llm-toolbox",
+            "/private/var/folders/jn/T/tmp2sutc0q_/my sleep",
+        ],
+        1956: ["/private/var/folders/jn/T/tmp2sutc0q_/gone", "/bin/sleep"],
+    }

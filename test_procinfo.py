@@ -49,6 +49,15 @@ def test_the_listing_holds_a_child_with_its_command_line_parent_and_group(
     assert listed.name
 
 
+def test_the_listing_ages_a_process_from_its_start(child) -> None:
+    started = time.monotonic()
+    wait_for(lambda: procinfo.processes()[child.pid].age >= 1, "a second to pass", 5)
+    listed = procinfo.processes()
+    # macOS's ps tells the age in whole seconds.
+    assert listed[child.pid].age <= time.monotonic() - started + 1.5
+    assert listed[os.getpid()].age >= listed[child.pid].age
+
+
 def test_the_listing_holds_this_process_with_its_parent_and_group() -> None:
     listed = procinfo.processes()[os.getpid()]
     assert listed.parent == os.getppid()
@@ -143,13 +152,13 @@ def test_a_hashbang_script_is_named_for_itself_on_linux_and_its_interpreter_else
 # The parsers of ps's output, on text GitHub's macOS runner printed (2026-12-13).
 
 FIELDS = """\
-    1     0     1 Ss   launchd         
- 1942  1941  1006 S    Python          
- 1949  1942  1949 S<s  my sleep        
- 1950  1942  1950 S<s  a) b            
- 1955  1942  1955 Z<   true            
- 1964  1963  1963 S<   sleep           
- 1966  1942  1006 R    ps              
+    1     0     1 Ss   1-02:01:47 launchd         
+ 1942  1941  1006 S       00:05 Python          
+ 1949  1942  1949 S<s     00:05 my sleep        
+ 1950  1942  1950 S<s     00:05 a) b            
+ 1955  1942  1955 Z<      00:05 true            
+ 1964  1963  1963 S<      00:03 sleep           
+ 1966  1942  1006 R       00:00 ps              
 """
 ARGS = """\
     1 /sbin/launchd
@@ -165,10 +174,12 @@ ARGS = """\
 def test_a_listing_reads_names_with_spaces_and_parentheses() -> None:
     listed = procinfo.parse_listing(FIELDS, ARGS)
     assert listed[1949] == procinfo.Process(
-        "my sleep", "/var/folders/jn/T/tmp2sutc0q_/my sleep 60", 1942, 1949
+        "my sleep", "/var/folders/jn/T/tmp2sutc0q_/my sleep 60", 1942, 1949, 5.0
     )
     assert listed[1950].name == "a) b"
-    assert listed[1] == procinfo.Process("launchd", "/sbin/launchd", 0, 1)
+    assert listed[1] == procinfo.Process(
+        "launchd", "/sbin/launchd", 0, 1, 86400 + 2 * 3600 + 60 + 47
+    )
 
 
 def test_a_listing_holds_only_the_processes_both_calls_saw() -> None:
@@ -193,13 +204,13 @@ def test_a_zombie_or_a_process_whose_arguments_ps_cant_read_has_its_name_bracket
 
 
 def test_an_escaped_newline_stays_on_the_command_line_as_ps_wrote_it() -> None:
-    fields = " 1952  1942  1952 S<s  Python          \n"
+    fields = " 1952  1942  1952 S<s  00:01 Python          \n"
     listed = procinfo.parse_listing(fields, ARGS)
     assert listed[1952].cmdline.endswith("time.sleep(60) a\\012b\\011c")
 
 
 def test_a_long_command_line_is_read_whole() -> None:
-    fields = " 1951  1942  1951 S<s  Python          \n"
+    fields = " 1951  1942  1951 S<s  00:01 Python          \n"
     args = " 1951 /opt/homebrew/bin/Python -c pass " + "L" * 6000 + "TAIL\n"
     assert procinfo.parse_listing(fields, args)[1951].cmdline.endswith(
         "L" * 6000 + "TAIL"
@@ -277,3 +288,27 @@ def test_children_are_this_processs_own_and_not_its_grandchildren() -> None:
     finally:
         os.killpg(shell.pid, signal.SIGKILL)
         shell.wait()
+
+
+def test_lsof_with_files_gives_the_folder_and_the_open_files_not_the_executable() -> (
+    None
+):
+    text = LSOF + "f3\nn/private/var/folders/jn/T/held.txt\nf255\nn/dev/null\n"
+    assert procinfo.parse_lsof(text, files=True)[1956] == [
+        "/private/var/folders/jn/T/tmp2sutc0q_/gone",
+        "/private/var/folders/jn/T/held.txt",
+        "/dev/null",
+    ]
+
+
+def test_a_process_with_a_file_open_in_a_folder_is_using_it(tmp_path: Path) -> None:
+    held = tmp_path / "tree" / "held.txt"
+    held.parent.mkdir()
+    with held.open("w") as output:
+        process = subprocess.Popen(["sleep", "30"], stdout=output, cwd=tmp_path)
+    try:
+        wait_for(lambda: process.pid in procinfo.using(tmp_path / "tree"), "the sleep")
+        assert procinfo.using(tmp_path / "tree")[process.pid] == [str(held.resolve())]
+    finally:
+        process.kill()
+        process.wait()

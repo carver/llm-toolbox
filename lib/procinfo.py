@@ -37,6 +37,7 @@ class Process(NamedTuple):
     cmdline: str  # its arguments, joined by spaces; "[name]" when it has none
     parent: int | None  # None when it couldn't be read
     group: int | None
+    age: float | None  # seconds since it started, from one clock for the whole listing
 
 
 class Status(NamedTuple):
@@ -57,7 +58,8 @@ def _read(path: Path) -> bytes | None:
 
 
 def _stat_fields(pid: int | str) -> list[bytes] | None:
-    """The stat fields after the name, which is in parentheses and may contain spaces or ")"."""
+    """The stat fields after the name, which is in parentheses and may contain spaces or
+    ")"."""
     stat = _read(PROC / str(pid) / "stat")
     return None if stat is None else stat[stat.rindex(b")") + 2 :].split()
 
@@ -66,9 +68,11 @@ def processes() -> dict[int, Process]:
     """pid -> Process for every process whose name and command line can be read."""
     if not LINUX:
         return parse_listing(
-            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,ucomm="),
+            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,etime=,ucomm="),
             _ps("-ax", "-ww", "-o", "pid=,args="),
         )
+    uptime = float((PROC / "uptime").read_bytes().split()[0])
+    tick = os.sysconf("SC_CLK_TCK")
     found = {}
     for entry in PROC.iterdir():
         if not entry.name.isdigit():
@@ -82,8 +86,12 @@ def processes() -> dict[int, Process]:
             cmdline.replace(b"\0", b" ").decode(errors="replace").strip() or f"[{name}]"
         )
         fields = _stat_fields(entry.name)
-        parent, group = (None, None) if fields is None else map(int, fields[1:3])
-        found[int(entry.name)] = Process(name, full, parent, group)
+        if fields is None:
+            parent = group = age = None
+        else:
+            parent, group = int(fields[1]), int(fields[2])
+            age = max(0.0, uptime - int(fields[19]) / tick)  # stat field 22, starttime
+        found[int(entry.name)] = Process(name, full, parent, group, age)
     return found
 
 
@@ -177,20 +185,11 @@ def inside(folder: Path) -> set[int]:
     user's own processes, as `lsof` lists them."""
     folder = folder.resolve()
     if not LINUX:
-        done = subprocess.run(
-            ["lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd,txt", "-Fpfn"],
-            capture_output=True,
-            env={**os.environ, "LC_ALL": "C"},
-            check=False,
-        )
-        out = done.stdout.decode(errors="replace")
-        if done.returncode and not out:
-            raise Unknown(
-                f"lsof failed: {done.stderr.decode(errors='replace').strip()}"
-            )
         return {
             pid
-            for pid, paths in parse_lsof(out).items()
+            for pid, paths in parse_lsof(
+                _lsof("-u", str(os.getuid()), "-d", "cwd,txt")
+            ).items()
             if any(Path(path).is_relative_to(folder) for path in paths)
         }
     return {
@@ -218,11 +217,13 @@ def _ps(*args: str) -> str:
 
 
 def parse_listing(fields: str, args: str) -> dict[int, Process]:
-    """The processes in two ps listings of every process, `-o pid=,ppid=,pgid=,stat=,ucomm=`
-    and `-ww -o pid=,args=`: those both hold, since a process that started or ended
-    between the two calls has half its facts. ucomm comes last because it may hold
-    spaces, and ps pads it to its 16 characters. ps writes an argument's newline,
-    tab or non-ASCII byte as an escape (`\\012`, `M-...`), so each process is one line.
+    """The processes in two ps listings of every process,
+    `-o pid=,ppid=,pgid=,stat=,etime=,ucomm=` and `-ww -o pid=,args=`: those both
+    hold, since a process that started or ended between the two calls has half its
+    facts. ucomm comes last because it may hold spaces, and ps pads it to its 16
+    characters. ps writes an argument's newline, tab or non-ASCII byte as an escape
+    (`\\012`, `M-...`), and a backslash as itself, so each process is one line, and
+    the escapes can't be undone.
     A zombie's args read `<defunct>` and those of a process ps can't read `(NAME)`: as
     on Linux for a process with no arguments, the command line is then `[NAME]`."""
     command_lines = {}
@@ -232,19 +233,21 @@ def parse_listing(fields: str, args: str) -> dict[int, Process]:
             command_lines[int(pid)] = command.strip()
     found = {}
     for line in fields.splitlines():
-        parts = line.split(None, 4)
+        parts = line.split(None, 5)
         if (
-            len(parts) < 4
+            len(parts) < 5
             or not parts[0].isdigit()
             or int(parts[0]) not in command_lines
         ):
             continue
-        pid, parent, group, state = parts[:4]
-        name = parts[4].rstrip() if len(parts) == 5 else ""
+        pid, parent, group, state, etime = parts[:5]
+        name = parts[5].rstrip() if len(parts) == 6 else ""
         command = command_lines[int(pid)]
         if not command or _state(state) == ZOMBIE or command == f"({name})":
             command = f"[{name}]"
-        found[int(pid)] = Process(name, command, int(parent), int(group))
+        found[int(pid)] = Process(
+            name, command, int(parent), int(group), _seconds(etime)
+        )
     return found
 
 
@@ -270,12 +273,60 @@ def _seconds(etime: str) -> float:
     return float(seconds + int(days or 0) * 86400)
 
 
-def parse_lsof(text: str) -> dict[int, list[str]]:
-    """pid -> its current folder and executable, from `lsof -d cwd,txt -Fpfn`: a `p`
-    line starts each process, and each file is an `f` line (cwd, txt) then an `n`
-    line, its real path. The first txt is the executable; the rest are what it
-    mapped, such as dyld and libraries. lsof shows a deleted folder by the path it
-    had."""
+def using(folder: Path) -> dict[int, list[str]]:
+    """pid -> the paths inside `folder` that its current folder or open files point
+    at, as real paths, for each process we can read that has any; without /proc, the
+    user's own processes, as `lsof` lists them."""
+    prefix = f"{folder.resolve()}/"
+    found = {}
+    if not LINUX:
+        listed = parse_lsof(_lsof("-u", str(os.getuid())), files=True)
+        for pid, paths in listed.items():
+            if inside := [path for path in paths if path.startswith(prefix)]:
+                found[pid] = inside
+        return found
+    for proc in PROC.iterdir():
+        if not proc.name.isdigit():
+            continue
+        links = [proc / "cwd"]
+        try:
+            links += list((proc / "fd").iterdir())
+        except OSError:
+            pass
+        targets = []
+        for link in links:
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if target.startswith(prefix):
+                targets.append(target)
+        if targets:
+            found[int(proc.name)] = targets
+    return found
+
+
+def _lsof(*args: str) -> str:
+    """`lsof -w -a ARGS -Fpfn`'s output. One that fails and prints nothing raises
+    Unknown; lsof exits 1 when one of several selections finds nothing."""
+    done = subprocess.run(
+        ["lsof", "-w", "-a", *args, "-Fpfn"],
+        capture_output=True,
+        env={**os.environ, "LC_ALL": "C"},
+        check=False,
+    )
+    out = done.stdout.decode(errors="replace")
+    if done.returncode and not out:
+        raise Unknown(f"lsof failed: {done.stderr.decode(errors='replace').strip()}")
+    return out
+
+
+def parse_lsof(text: str, files: bool = False) -> dict[int, list[str]]:
+    """pid -> its current folder and executable, or with `files` its current folder
+    and open files (numbered descriptors), from `lsof -Fpfn`: a `p` line starts each
+    process, and each file is an `f` line (cwd, txt, a number) then an `n` line, its
+    real path. The first txt is the executable; the rest are what it mapped, such as
+    dyld and libraries. lsof shows a deleted folder by the path it had."""
     found: dict[int, list[str]] = {}
     pid, fd, executable = None, "", False
     for line in text.splitlines():
@@ -286,7 +337,8 @@ def parse_lsof(text: str) -> dict[int, list[str]]:
         elif kind == "f":
             fd = value
         elif kind == "n" and pid is not None:
-            if fd == "cwd" or (fd == "txt" and not executable):
+            wanted = fd.isdigit() if files else fd == "txt" and not executable
+            if fd == "cwd" or wanted:
                 found[pid].append(value)
             executable = executable or fd == "txt"
     return found

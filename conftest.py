@@ -141,12 +141,12 @@ class DeadKnownFailures(pytest.Item):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(session, config, items):
-    """Marks each test macos-known-failures.txt lists xfail on macOS, strict unless
-    its line says flaky. First of the hooks, before -k and -m deselect, so `items`
-    holds every test of the files collected, in each xdist worker as in a run without one. A line that
-    matches none of them fails the run, unless pytest was given paths, which collect
-    only part of the suite. Under -k or -m the check is off too: its own item, added
-    here, is deselected with the rest."""
+    """Marks each test macos-known-failures.txt lists xfail on macOS, strict unless its
+    line says flaky. First of the hooks, before -k and -m deselect, so `items` holds
+    every test of the files collected, in each xdist worker as in a run without one. A
+    line that matches none of them fails the run, unless pytest was given paths, which
+    collect only part of the suite. Under -k or -m the check is off too: its own item,
+    added here, is deselected with the rest."""
     listed = known_failures(KNOWN_FAILURES)
     if running_platform() == "darwin":
         for item in items:

@@ -11,6 +11,9 @@
 # not in the list broke on macOS, or is new and Linux-bound; an XPASS(strict) is a
 # listed test that now passes, whose line goes. The junit artifact holds every
 # result: `gh run download RUN -n junit-macos`.
+#
+# The Suite step took 22 minutes when measured, about half of it listed tests waiting
+# out their deadlines; the 45-minute timeout leaves room for a slow runner.
 name: macOS
 
 on:
@@ -25,7 +28,7 @@ permissions:
 jobs:
   suite:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:

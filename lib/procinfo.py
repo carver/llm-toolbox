@@ -24,6 +24,7 @@ RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
 # Seconds a poll should leave between two status() calls: without /proc each one
 # spawns a ps, about 4 ms of CPU on GitHub's macOS runner.
 STATUS_INTERVAL = 0.0 if LINUX else 1.0
+LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026
 
 
 class Unknown(OSError):
@@ -68,8 +69,8 @@ def processes() -> dict[int, Process]:
     """pid -> Process for every process whose name and command line can be read."""
     if not LINUX:
         return parse_listing(
-            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,etime=,ucomm="),
-            _ps("-ax", "-ww", "-o", "pid=,args="),
+            _ps("-ax", "-o", "pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm="),
+            _ps("-ax", "-ww", "-o", "pid=,lstart=,args="),
         )
     uptime = float((PROC / "uptime").read_bytes().split()[0])
     tick = os.sysconf("SC_CLK_TCK")
@@ -211,31 +212,32 @@ def _ps(*args: str) -> str:
 
 def parse_listing(fields: str, args: str) -> dict[int, Process]:
     """The processes in two ps listings of every process,
-    `-o pid=,ppid=,pgid=,stat=,etime=,ucomm=` and `-ww -o pid=,args=`: those both
-    hold, since a process that started or ended between the two calls has half its
-    facts. ucomm comes last because it may hold spaces, and ps pads it to its 16
-    characters. ps writes an argument's newline, tab or non-ASCII byte as an escape
-    (`\\012`, `M-...`), and a backslash as itself, so each process is one line, and
-    the escapes can't be undone.
+    `-o pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm=` and
+    `-ww -o pid=,lstart=,args=`: those both hold with the same start, since a process
+    that started or ended between the two calls has half its facts, and a pid reused
+    between them would pair one process's name and parent with another's arguments.
+    lstart is five words (`Sun Dec 13 22:18:45 2026`); ucomm comes last because it
+    may hold spaces, and ps pads it to its 16 characters. ps writes an argument's
+    newline, tab or non-ASCII byte as an escape (`\\012`, `M-...`), and a backslash
+    as itself, so each process is one line, and the escapes can't be undone.
     A zombie's args read `<defunct>` and those of a process ps can't read `(NAME)`: as
     on Linux for a process with no arguments, the command line is then `[NAME]`."""
     command_lines = {}
     for line in args.splitlines():
-        pid, _, command = line.strip().partition(" ")
-        if pid.isdigit():
-            command_lines[int(pid)] = command.strip()
+        parts = line.split(None, 1 + LSTART)
+        if len(parts) > LSTART and parts[0].isdigit():
+            command = parts[1 + LSTART].strip() if len(parts) > 1 + LSTART else ""
+            command_lines[int(parts[0])] = (parts[1 : 1 + LSTART], command)
     found = {}
     for line in fields.splitlines():
-        parts = line.split(None, 5)
-        if (
-            len(parts) < 5
-            or not parts[0].isdigit()
-            or int(parts[0]) not in command_lines
-        ):
+        parts = line.split(None, 5 + LSTART)
+        if len(parts) < 5 + LSTART or not parts[0].isdigit():
             continue
         pid, parent, group, state, etime = parts[:5]
-        name = parts[5].rstrip() if len(parts) == 6 else ""
-        command = command_lines[int(pid)]
+        start, command = command_lines.get(int(pid), (None, ""))
+        if start != parts[5 : 5 + LSTART]:
+            continue
+        name = parts[5 + LSTART].rstrip() if len(parts) > 5 + LSTART else ""
         if not command or _state(state) == ZOMBIE or command == f"({name})":
             command = f"[{name}]"
         found[int(pid)] = Process(

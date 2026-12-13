@@ -58,6 +58,10 @@ _watches = itertools.count()
 
 
 def _pids() -> set[str]:
+    if (
+        not PROC.is_dir()
+    ):  # probe only: no watch without /proc, to see what fails behind it
+        return set()
     return {name for name in os.listdir(PROC) if name.isdigit()}
 
 

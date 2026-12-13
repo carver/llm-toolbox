@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import path_without
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "ci-status"
 REPO = "acme/widgets"
 API = f"repos/{REPO}"
@@ -370,7 +372,9 @@ def test_a_gh_that_fails_says_nothing(gh):
 
 
 def test_no_gh_at_all_says_nothing(gh):
-    done = gh.ci_status(PATH="/usr/bin:/bin")
+    # Every folder that holds a gh left out, rather than PATH cut to /usr/bin:/bin,
+    # where macOS's python3 is 3.9, too old for the tool.
+    done = gh.ci_status(PATH=path_without("gh", gh.env["PATH"]))
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 

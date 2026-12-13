@@ -141,8 +141,26 @@ def ancestors(pid: int, listed: dict[int, Process]) -> set[int]:
 
 def inside(folder: Path) -> set[int]:
     """The pids of the processes we can read whose current folder or executable is
-    `folder` or inside it, even after that was deleted."""
+    `folder` or inside it, even after that was deleted. Without /proc that is the
+    user's own processes, as `lsof` lists them."""
     folder = folder.resolve()
+    if not LINUX:
+        done = subprocess.run(
+            ["lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd,txt", "-Fpfn"],
+            capture_output=True,
+            env={**os.environ, "LC_ALL": "C"},
+            check=False,
+        )
+        out = done.stdout.decode(errors="replace")
+        if done.returncode and not out:
+            raise Unknown(
+                f"lsof failed: {done.stderr.decode(errors='replace').strip()}"
+            )
+        return {
+            pid
+            for pid, paths in parse_lsof(out).items()
+            if any(Path(path).is_relative_to(folder) for path in paths)
+        }
     return {
         int(entry.name)
         for entry in PROC.iterdir()
@@ -218,6 +236,28 @@ def _seconds(etime: str) -> float:
     for part in clock.split(":"):
         seconds = seconds * 60 + int(part)
     return float(seconds + int(days or 0) * 86400)
+
+
+def parse_lsof(text: str) -> dict[int, list[str]]:
+    """pid -> its current folder and executable, from `lsof -d cwd,txt -Fpfn`: a `p`
+    line starts each process, and each file is an `f` line (cwd, txt) then an `n`
+    line, its real path. The first txt is the executable; the rest are what it
+    mapped, such as dyld and libraries. lsof shows a deleted folder by the path it
+    had."""
+    found: dict[int, list[str]] = {}
+    pid, fd, executable = None, "", False
+    for line in text.splitlines():
+        kind, value = line[:1], line[1:]
+        if kind == "p":
+            pid, executable = int(value), False
+            found[pid] = []
+        elif kind == "f":
+            fd = value
+        elif kind == "n" and pid is not None:
+            if fd == "cwd" or (fd == "txt" and not executable):
+                found[pid].append(value)
+            executable = executable or fd == "txt"
+    return found
 
 
 def _any_inside(links: Iterable[Path], folder: Path) -> bool:

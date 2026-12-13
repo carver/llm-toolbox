@@ -11,9 +11,9 @@ failing; it is meant for tests of heavy's queue alone.
 
 On macOS the tests macos-known-failures.txt lists are expected to fail (see
 `pytest_collection_modifyitems`), `linux_only` skips a test everywhere but Linux, and
-`macos_only` everywhere but macOS. `ps_without_the_callers_parent` puts a broken
-`ps` first on PATH, for the tests of how the process tools fail where it is their
-only source.
+`macos_only` everywhere but macOS. `ps_without_the_callers_parent` and `failing_lsof`
+put a broken `ps` or `lsof` first on PATH, for the tests of how the process tools
+fail where those are their only source.
 
 The commit hook runs the suite in a copy of the index outside any git checkout, so a test
 that needs a repository makes its own rather than reading this one's."""
@@ -122,6 +122,17 @@ def ps_without_the_callers_parent(tmp_path, monkeypatch):
         'grandparent=$(/bin/ps -o ppid= -p "$PPID" | tr -d " ")\n'
         '/bin/ps "$@" | awk -v skip="$grandparent" \'$1 != skip\'\n'
         "exit ${PIPESTATUS[0]}\n",
+    )
+
+
+@pytest.fixture
+def failing_lsof(tmp_path, monkeypatch):
+    """An `lsof` that prints one process, then fails, as one cut short would."""
+    tool_first_on_path(
+        tmp_path / "fake-lsof",
+        monkeypatch,
+        "lsof",
+        "#!/bin/sh\nprintf 'p1\\nfcwd\\nn/\\n'\necho 'lsof: cut short' >&2\nexit 1\n",
     )
 
 

@@ -334,8 +334,11 @@ def using(folder: Path) -> dict[int, list[str]]:
 
 def _lsof(*args: str, files: bool = False) -> dict[int, list[str]]:
     """`lsof -w -a ARGS -Fpfn`, parsed (parse_lsof), without lsof itself, which lists
-    its own folder, inherited from the caller. One that fails and prints nothing
-    raises Unknown; lsof exits 1 when one of several selections finds nothing."""
+    its own folder, inherited from the caller. Any failure raises Unknown, since a
+    list cut short would miss processes, except lsof's exit 1 with nothing printed
+    on either stream: what it does when the selection finds nothing. It also exits 1
+    with a partial list when one of several -p or -u selections finds nothing, and
+    with a message on stderr for an error such as an unknown user."""
     lsof = subprocess.Popen(
         ["lsof", "-w", "-a", *args, "-Fpfn"],
         stdout=subprocess.PIPE,
@@ -343,8 +346,9 @@ def _lsof(*args: str, files: bool = False) -> dict[int, list[str]]:
         env={**os.environ, "LC_ALL": "C"},
     )
     out, err = lsof.communicate()
-    if lsof.returncode and not out:
-        raise Unknown(f"lsof failed: {err.decode(errors='replace').strip()}")
+    if lsof.returncode and (lsof.returncode != 1 or out or err.strip()):
+        reason = err.decode(errors="replace").strip().partition("\n")[0]
+        raise Unknown(f"lsof exited {lsof.returncode}: {reason or 'no reason given'}")
     found = parse_lsof(out.decode(errors="replace"), files)
     found.pop(lsof.pid, None)
     return found

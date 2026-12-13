@@ -75,8 +75,15 @@ def wait_for(path: Path, text: str, seconds: float = 10) -> str:
     )
 
 
-def cmdline(pid: int) -> list[str]:
-    return Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0").decode().split("\0")
+def cmdline(pid: int) -> str:
+    """The process's arguments, joined by spaces, as ps shows them: Linux's and
+    macOS's ps alike."""
+    return subprocess.run(
+        ["ps", "-ww", "-o", "args=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
 
 
 def test_prints_the_commands_own_pid_and_logs_its_output(tmp_path, started):
@@ -88,7 +95,7 @@ def test_prints_the_commands_own_pid_and_logs_its_output(tmp_path, started):
     assert result.returncode == 0, result.stderr
     pid = int(result.stdout)
     started.append(pid)
-    assert cmdline(pid) == [sys.executable, "-c", script]
+    assert cmdline(pid) == f"{sys.executable} -c {script}"
     # stderr's line comes first and stdout's on its flush: wait for each.
     wait_for(log, "oops")
     wait_for(log, "hello")
@@ -109,7 +116,7 @@ def test_runs_in_its_own_session_and_outlives_the_calling_shell(tmp_path, starte
     pid = int(shell.stdout)
     started.append(pid)
 
-    assert Path(f"/proc/{pid}").exists()
+    os.kill(pid, 0)  # raises ProcessLookupError if it has exited
     assert os.getsid(pid) == pid
 
 

@@ -1232,9 +1232,10 @@ def test_a_rebase_that_rewords_a_fixup_says_nothing(installed):
     a = a_then_b(installed)
     write(installed / "b.txt", "b for B\n")
     made = agent_git(installed, "commit", "-q", "-a", f"--fixup={a}")
+    # perl, not sed -i, whose argument macOS's sed reads differently from GNU's.
     reword = {
-        "GIT_SEQUENCE_EDITOR": "sed -i '2s/^pick/reword/'",  # the fixup's line
-        "GIT_EDITOR": "sed -i '$a Why.'",
+        "GIT_SEQUENCE_EDITOR": "perl -pi -e 's/^pick/reword/ if $. == 2'",  # the fixup
+        "GIT_EDITOR": """perl -pi -e '$_ .= "Why.\\n" if eof'""",
     }
 
     reworded = agent_git(

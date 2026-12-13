@@ -2178,6 +2178,78 @@ A fake /proc was the other way: procmatch would read it from a variable, which
 production code then carries for the tests, and safekill would still signal the
 real pids it lists.
 
+## procinfo
+
+### Without /proc, process facts come from ps and lsof (2026-12-13)
+
+lib/procinfo.py holds every fact the tools read about processes: the listing
+(name, command line, parent, group, age), one process's state, its children, and
+which processes work in or hold files in a folder. On Linux it reads /proc as
+lib/procmatch.py, drive-agent and scratch-usage did. Elsewhere (macOS) it runs `ps`
+and `lsof` with `LC_ALL=C`, chosen once at import by whether /proc/self/stat exists.
+The macOS job is the only place that backend runs; tests check it against real
+processes there, and its parsers against text the runner printed.
+
+- `ps` and `lsof`, not ctypes on libproc or psutil: the tools are stdlib-only, and
+  their output can be checked by eye on the runner. A column that can hold spaces
+  must come last, so a listing takes two calls, `-ax -o
+  pid=,ppid=,pgid=,stat=,etime=,lstart=,ucomm=` and `-ax -ww -o pid=,lstart=,args=`,
+  keeping the processes both saw with the same lstart (five words, `Sun Dec 13
+  23:35:38 2026`): a pid reused between the calls would otherwise pair one
+  process's name and parent with another's arguments. On GitHub's runner (3 cores,
+  about 480 processes) the first took 14 to 21 ms and the second 26 to 39 ms, so a
+  listing costs about 50 ms; one `ps -p` took 6 ms (4 ms of CPU); `lsof -d cwd,txt`
+  for the user's processes 54 ms, and for all their open files 138 ms. Each run of
+  safekill, safeps or waitone takes one listing: the matches, the "(started by
+  PID)" notes, the ages safeps prints and the command lines a name would match with
+  `-f` all come from it.
+- ps prints ucomm unescaped. On the runner an executable named `a\n4242 1 1 S 1 x`
+  gave the line ` 1949  1924  1949 S<s  00:01 a` and then the line `4242 1 1 S 1 x`,
+  a process 4242 that doesn't exist. So a line that doesn't parse (fewer columns
+  than the call asked for, or a number that isn't one) raises Unknown, and so does
+  a pid on two lines of one listing: a forged line could otherwise replace the
+  caller's parent's record with one whose parent is 1, and end the ancestor walk
+  early. ucomm holds 16 characters, too few to forge a line with lstart's five
+  words in it. The tools then act on nothing while such a process runs.
+- A wait polls every 0.05 s, and a `ps -p` each time would spend about a tenth of
+  a core, so the poll asks `getpgid` whether the pid exists and looks at its state
+  once a second. macOS's getpgid fails for a zombie, so there the wait ends at a
+  zombie without a `ps`. A state that can't be read (a `ps` that failed) counts as
+  running while the pid exists: only "no such process" or a zombie ends a wait.
+- The caller's ancestors come from the same listing as the processes matched, and
+  a link missing from it raises: safekill, safeps and waitone then act on nothing
+  and exit 5. Linux ends the walk at a failed read, as it always has. On the
+  runner, a listing always held the whole chain up to launchd (pid 1, parent 0).
+- The name matched without `-f` is ucomm, up to 16 characters, padded with spaces
+  that the parser strips. A `#!` script shows its interpreter: on the runner a
+  `#!/usr/bin/env python3` script was `Python`, a `#!/bin/bash` one `bash`, and a
+  `uv run --script` one `uv`, with a child `Python`. Linux names each for the
+  script. The tests assert what each system shows, and the test of a parent and
+  child matched by name runs a `#!` script on Linux and a renamed copy of bash on
+  macOS.
+- `ps` writes an argument's newline, tab or non-ASCII byte as an escape (`\012`,
+  `M-CM-)` for `é`) and a backslash as itself, so a listing is one line per
+  process, but the escapes can't be undone: the command line stays as `ps` wrote
+  it. A zombie's arguments read `<defunct>`, and those of a process `ps` can't
+  read `(NAME)`; both become `[NAME]`, as Linux shows a process with no arguments.
+  On the runner, an unprivileged `ps` showed other users' arguments in full (root's
+  `sudo -n sleep 61`), so `(NAME)` was never seen there.
+- `lsof -a -u UID -d cwd,txt -Fpfn` needs no sudo. The first txt line is the
+  executable, the rest dyld, libraries and mapped files, which don't count, as on
+  Linux. A deleted current folder shows by the path it had, so `wt-ship --remove`
+  still keeps a worktree a process was left in. lsof lists itself, in the caller's
+  folder, so its own pid is dropped. Any failure of lsof raises Unknown, and
+  `wt-ship --remove` keeps the worktree, except an exit 1 with nothing on stdout or
+  stderr, which is how it says the selection found nothing. On the runner (lsof
+  4.91): `-p 99998` and `-u 4242` alone exited 1 printing nothing; `-p
+  OWNPID,99998` and `-u OWNUID,4242` exited 1 with the list for the one found; `-d
+  999` and `-d cwd,999` exited 0; an unknown user name exited 1 with `lsof: can't
+  get UID for nosuchuserxyz` and the usage on stderr.
+- drive-agent reads a tmux server's tree one parent at a time, with `pgrep -P` on
+  macOS, as with /proc's children files on Linux: a scan comparing every process's
+  parent here is the bug #16 recorded. macOS's tmux sets no title: the server is
+  `tmux`, with its client's arguments, and launchd for parent.
+
 ## paper
 
 ### A web page's text comes through pandoc, with stand-ins for what it would lose (2026-11-13)

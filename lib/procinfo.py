@@ -184,8 +184,8 @@ def ancestors(
 
 def inside(folder: Path) -> set[int]:
     """The pids of the processes we can read whose current folder or executable is
-    `folder` or inside it, even after that was deleted. Without /proc that is the
-    user's own processes, as `lsof` lists them."""
+    `folder` or inside it, even after that was deleted. Without /proc, only the
+    caller's own user's processes: lsof is run with `-u UID`."""
     folder = folder.resolve()
     if not LINUX:
         return {

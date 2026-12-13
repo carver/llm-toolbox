@@ -221,42 +221,59 @@ def parse_listing(fields: str, args: str) -> dict[int, Process]:
     newline, tab or non-ASCII byte as an escape (`\\012`, `M-...`), and a backslash
     as itself, so each process is one line, and the escapes can't be undone.
     A zombie's args read `<defunct>` and those of a process ps can't read `(NAME)`: as
-    on Linux for a process with no arguments, the command line is then `[NAME]`."""
+    on Linux for a process with no arguments, the command line is then `[NAME]`.
+    A line that doesn't parse raises Unknown: dropping it could drop an ancestor."""
     command_lines = {}
     for line in args.splitlines():
-        parts = line.split(None, 1 + LSTART)
-        if len(parts) > LSTART and parts[0].isdigit():
-            command = parts[1 + LSTART].strip() if len(parts) > 1 + LSTART else ""
-            command_lines[int(parts[0])] = (parts[1 : 1 + LSTART], command)
+        if line.strip():
+            pid, *start, command = _columns(line, 1 + LSTART)
+            command_lines[_number(pid)] = (start, command.strip())
     found = {}
     for line in fields.splitlines():
-        parts = line.split(None, 5 + LSTART)
-        if len(parts) < 5 + LSTART or not parts[0].isdigit():
+        if not line.strip():
             continue
-        pid, parent, group, state, etime = parts[:5]
-        start, command = command_lines.get(int(pid), (None, ""))
-        if start != parts[5 : 5 + LSTART]:
+        pid, parent, group, state, etime, *start, name = _columns(line, 5 + LSTART)
+        started, command = command_lines.get(_number(pid), (None, ""))
+        if started != start:
             continue
-        name = parts[5 + LSTART].rstrip() if len(parts) > 5 + LSTART else ""
+        name = name.rstrip()
         if not command or _state(state) == ZOMBIE or command == f"({name})":
             command = f"[{name}]"
         found[int(pid)] = Process(
-            name, command, int(parent), int(group), _seconds(etime)
+            name, command, _number(parent), _number(group), _seconds(etime)
         )
     return found
 
 
 def parse_status(text: str) -> Status | None:
     """A process's state from `ps -p PID -o ppid=,pgid=,stat=,etime=,lstart=`, None when
-    ps printed nothing (no such process). lstart, the start to the second
-    (`Sun Dec 13 22:18:45 2026`), comes last because it holds spaces."""
-    parts = text.split(None, 4)
-    if len(parts) < 5:
+    ps printed nothing (no such process), Unknown when what it printed doesn't parse.
+    lstart, the start to the second (`Sun Dec 13 22:18:45 2026`), comes last because
+    it holds spaces."""
+    if not text.strip():
         return None
-    parent, group, state, etime, start = parts
+    parent, group, state, etime, *start, rest = _columns(text, 4 + LSTART)
+    if rest.strip():
+        raise Unknown(f"ps printed a status that doesn't parse: {text.strip()[:80]!r}")
     return Status(
-        int(parent), int(group), _state(state), start.strip(), _seconds(etime)
+        _number(parent), _number(group), _state(state), " ".join(start), _seconds(etime)
     )
+
+
+def _columns(line: str, fixed: int) -> list[str]:
+    """`line`'s first `fixed` columns, then the rest of it ("" when there is none);
+    Unknown when it has fewer."""
+    parts = line.split(None, fixed)
+    if len(parts) < fixed:
+        raise Unknown(f"ps printed a line that doesn't parse: {line.strip()[:80]!r}")
+    return parts + [""] * (fixed + 1 - len(parts))
+
+
+def _number(text: str) -> int:
+    """A whole number ps printed; Unknown when it isn't one."""
+    if not (text.isascii() and text.isdigit()):
+        raise Unknown(f"ps printed {text[:20]!r} where a number belongs")
+    return int(text)
 
 
 def _seconds(etime: str) -> float:
@@ -264,8 +281,8 @@ def _seconds(etime: str) -> float:
     days, _, clock = etime.rpartition("-")
     seconds = 0
     for part in clock.split(":"):
-        seconds = seconds * 60 + int(part)
-    return float(seconds + int(days or 0) * 86400)
+        seconds = seconds * 60 + _number(part)
+    return float(seconds + _number(days or "0") * 86400)
 
 
 def using(folder: Path) -> dict[int, list[str]]:

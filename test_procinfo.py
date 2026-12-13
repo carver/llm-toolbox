@@ -264,6 +264,42 @@ def test_a_status_reads_state_start_and_age() -> None:
     assert old.age == 86400 + 2 * 3600 + 3 * 60 + 4
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        " 1790  17x9  1001 S<   00:01 Sun Dec 13 23:35:38 2026     my sleep\n",
+        " 1790  1789  1001 S<   0x:01 Sun Dec 13 23:35:38 2026     my sleep\n",
+        " 1790  1789  1001 S<   00:01 Sun Dec 13\n",
+        "garbage\n",
+    ],
+)
+def test_a_listing_line_that_doesnt_parse_is_unknown(line: str) -> None:
+    """Constructed lines: a ps column that isn't what it should be can't say which
+    processes to spare, so it fails rather than drop or misread the process."""
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(FIELDS + line, ARGS)
+
+
+def test_an_arguments_line_that_doesnt_parse_is_unknown() -> None:
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_listing(
+            FIELDS, ARGS + "x1790 Sun Dec 13 23:35:38 2026     sleep\n"
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        " 1789  10x1 T<   00:01 Sun Dec 13 23:35:38 2026\n",
+        " 1789  1001 T<   00:0: Sun Dec 13 23:35:38 2026\n",
+        " 1789  1001 T<\n",
+    ],
+)
+def test_a_status_that_doesnt_parse_is_unknown(text: str) -> None:
+    with pytest.raises(procinfo.Unknown):
+        procinfo.parse_status(text)
+
+
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 

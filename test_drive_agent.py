@@ -14,6 +14,7 @@ passwordless sudo and bwrap are there. The proxy's tests with no upstream proxy 
 the tool as a module instead (see `load_drive_agent`).
 """
 
+import errno
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -25,6 +26,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +35,19 @@ from pathlib import Path
 import pytest
 
 TOOL = Path(__file__).resolve().parent / "bin" / "drive-agent"
+
+# The system's folders, after tmux's and the running Python's, which on macOS lie
+# outside them (Homebrew's, uv's).
+SYSTEM_PATH = ":".join(
+    dict.fromkeys(
+        [
+            *(str(Path(p).parent) for p in (shutil.which("tmux"), sys.executable) if p),
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+    )
+)
 
 # A fake agent's reply to a typed line: "ask" makes it ask to post, "fetch HOST" makes
 # it CONNECT to HOST through $HTTPS_PROXY and report the status line, anything else
@@ -97,17 +112,24 @@ def reply(line):
     return "done: " + line
 
 def seen():
+    # cmdlines, homes and mounts serve only the isolation test, which runs on Linux:
+    # macOS has no /proc, and its /home may not be listed.
     with open(os.path.join(os.environ["HOME"], "seen.json"), "w") as f:
         cmdlines = []
-        for pid in filter(str.isdigit, os.listdir("/proc")):
+        linux = os.path.isdir("/proc")
+        for pid in filter(str.isdigit, os.listdir("/proc") if linux else []):
             try:
                 cmdlines.append(open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace"))
             except OSError:
                 pass
+        try:
+            homes = sorted(os.listdir("/home"))
+        except OSError:
+            homes = []
         json.dump({"user": os.environ.get("USER"), "env": dict(os.environ),
-                   "cwd": os.getcwd(), "argv": sys.argv, "homes": sorted(os.listdir("/home")),
+                   "cwd": os.getcwd(), "argv": sys.argv, "homes": homes,
                    "cmdlines": cmdlines, "uid": os.getuid(),
-                   "mounts": open("/proc/self/mountinfo").read(),
+                   "mounts": open("/proc/self/mountinfo").read() if linux else "",
                    "hidden": open(os.environ["FAKE_HIDDEN"]).read() if "FAKE_HIDDEN" in os.environ else None}, f)
 
 QUESTIONS = {
@@ -394,7 +416,7 @@ def remove_tmux_folder(folder: str) -> None:
     for sock in Path(folder).glob("tmux-*/*"):
         subprocess.run(
             ["tmux", "-S", str(sock), "kill-server"],
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            env={"PATH": SYSTEM_PATH},
             capture_output=True,
             timeout=10,
             check=False,
@@ -449,7 +471,7 @@ def make_env(tmp_path):
         if k not in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
     }
     e.update(
-        PATH=f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
+        PATH=f"{bin_dir}:{SYSTEM_PATH}",
         HOME=str(home),
         DRIVE_AGENT_ISOLATION="none",
         DRIVE_AGENT_HOME_ROOT=str(roots),
@@ -1459,8 +1481,13 @@ class Service:
 
 def stop_listening(sock):
     """Closes a listening socket, first waking the thread blocked in its accept(),
-    which close() alone leaves blocked on Linux, holding the port."""
-    sock.shutdown(socket.SHUT_RDWR)
+    which close() alone leaves blocked on Linux, holding the port. macOS refuses to
+    shut down a socket that isn't connected (ENOTCONN), so there it is closed alone."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError as e:
+        if e.errno != errno.ENOTCONN:
+            raise
     sock.close()
 
 
@@ -1577,6 +1604,11 @@ def test_proxy_connects_to_the_address_it_checked_not_a_new_lookup(
     # A name whose first lookup is public and any later one loopback, as a DNS
     # rebinding attack answers: a second lookup would reach the loopback service.
     # Each service answers as soon as a connection comes.
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.2", 0))
+        except OSError:  # macOS routes only 127.0.0.1 to loopback, unless aliased
+            pytest.skip("127.0.0.2 can't be bound here")
     first = serve(PUBLIC, b"", b"first")
     serve("127.0.0.2", b"", b"second", port=first.port)
     real = socket.getaddrinfo
@@ -2147,7 +2179,7 @@ def test_a_kill_server_that_never_returns_still_ends_the_server_and_says_so(
     # Another run's server, of the same name in a socket folder of its own, which
     # the fallback must leave alone.
     other = {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "PATH": SYSTEM_PATH,
         "TMUX_TMPDIR": tempfile.mkdtemp(prefix="drive-agent-test-", dir="/tmp"),
     }
     subprocess.run(
@@ -2186,7 +2218,7 @@ def test_a_kill_server_that_never_returns_still_ends_the_server_and_says_so(
     )
     alive = subprocess.run(
         ["tmux", "-L", "drive-agent-jason44-1", "has-session"],
-        env={**env, "PATH": "/usr/local/bin:/usr/bin:/bin"},
+        env={**env, "PATH": SYSTEM_PATH},
         capture_output=True,
         check=False,
     )
@@ -2208,7 +2240,7 @@ def ended(pid: int, deadline: float) -> bool:
 
 def test_kill_tmux_server_kills_the_servers_whole_tree_and_nothing_beside_it():
     folder = tempfile.mkdtemp(prefix="drive-agent-test-", dir="/tmp")
-    tmux_env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "TMUX_TMPDIR": folder}
+    tmux_env = {"PATH": SYSTEM_PATH, "TMUX_TMPDIR": folder}
     bystander = subprocess.Popen(["sleep", "300"])
     try:
         subprocess.run(

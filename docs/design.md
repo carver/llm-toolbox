@@ -394,19 +394,27 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   state on one core. A wrap between two reads makes that counter's difference
   negative, a share far past 100% or below 0. `cores.Carried` keeps each counter's
   gains modulo 2**32 between reads in a process, so a sample across a wrap reads the
-  ticks that passed; a counter that steps back by less than half the range gains
-  nothing (no time passed), never a huge share. Every pair heavy compares is read by
-  one process.
+  ticks that passed. A read no clock could give adds nothing, so it reads as no time
+  passed: a core that gained more ticks than twice the wall time since the last read,
+  and a second, could hold (a counter that stepped back reads modulo 2**32 as a gain
+  of up to 2**32 ticks, which would show as millions of CPU-seconds in an `--alone`
+  line), and a change in the number of cores, after which the cores still there keep
+  their counts. So no count goes down, which would read as negative busy time. Every
+  pair heavy compares is read by one process.
 - Where jobs aren't pinned (`cores.pinnable()` false), a job in a lane runs on any
   core, so how busy the lane's cores are answers nothing. `heavyqueue.watched_cores`
   gives every core there, and `busy_now` and `busy_seconds` read through it, so the
   quiet check, a sharer's watch on its holder, a `--few-seconds` job's lull, an
   `--alone` job's outside work and perf promises' load share take the machine's. The
   lane arithmetic, the cores a job is told it has through `CARGO_BUILD_JOBS`, is
-  unchanged. The waiting lines name the cores read, and `heavy status` says
-  `the machine 77% busy`. A known coarseness: a real Mac has performance and
-  efficiency cores, which `host_processor_info` lists alike, so heavy reads a busy
-  efficiency core as it reads a busy performance core.
+  unchanged, but a sharer's fit counts the cores read: its usual cores and the
+  machine's load must fit in three quarters of the machine. The waiting lines name the
+  cores read, `heavy status` says `the machine 77% busy`, and a sharer's and an
+  `--alone` job's lines say `the machine's cores`. The practical effect: heavy waits
+  for the whole machine to fall under each bar, so a job in one lane holds back one in
+  the other, and a small or busy Mac waits minutes. A known coarseness: a real Mac
+  has performance and efficiency cores, which `host_processor_info` lists alike, so
+  heavy reads a busy efficiency core as it reads a busy performance core.
 - Free memory without `/proc/meminfo` is `host_statistics64`'s free, inactive and
   purgeable pages times `host_page_size`, chosen over `vm_stat` because heavy asks at
   every poll while a waiter may share or run outside the queue, and a call took 4
@@ -432,12 +440,14 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   `/proc/self/oom_score_adj` (its OSError suppressed), heavyjobs' boot time
   (`sysctl kern.boottime`) and agent-commit-gate's parent lookup (`ps`).
 - Tests: the source's own tests run on both systems with no stand-in (every core
-  named, counters never going down, `SC_CLK_TCK` ticks a second and a spinning
-  child's CPU time among the busy ticks), and so do the real-heavy tests in
-  test_heavy.py, which unset every stand-in and run `heavy -- CMD`, `--few-seconds`,
-  `--alone`, `status`, `waits --until-quiet` and a waiter behind a holder. A runner
-  that stays busy past a test's deadline can't be made to start a job, so such a test
-  passes only if heavy was then waiting on cores it read at least half busy.
+  named, counters never going down, `SC_CLK_TCK` ticks a second, and a child spinning
+  one core reading at least half a core busier than a second of sleep, which reads
+  under all busy: a source with its states out of order fails one or the other), and
+  so do the real-heavy tests in test_heavy.py, which unset every stand-in and run
+  `heavy -- CMD`, `--few-seconds`, `--alone`, `status`, `waits --until-quiet` and a
+  waiter behind a holder. A runner that stays busy past a test's deadline can't be
+  made to start a job, so such a test passes only if heavy was then waiting on cores
+  it read at least half busy, which the spinning child's test keeps meaningful.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

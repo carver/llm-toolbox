@@ -17,7 +17,7 @@ after 74 ms` to stderr.
 To install it with a launcher entry and icon for your user:
 
 ```sh
-scripts/install-desktop.sh            # -h for options, --uninstall to remove
+scripts/install-desktop.sh            # Linux only; -h for options, --uninstall to remove
 ```
 
 ## Development

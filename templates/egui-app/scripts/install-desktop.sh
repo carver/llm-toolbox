@@ -17,6 +17,13 @@ Installs {{crate}} for the current user:
 USAGE
 }
 
+case "${1:-}" in -h|--help) ;; *)
+    if [ "$(uname -s)" != Linux ]; then
+        echo "$0: Linux only: the launcher entry and icon follow the freedesktop layout, which $(uname -s) doesn't read; run the app with cargo run --release" >&2
+        exit 1
+    fi ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 desktop=$data/applications/{{crate}}.desktop

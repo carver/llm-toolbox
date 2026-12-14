@@ -35,8 +35,9 @@ runtime plumbing (the frames matched by name above; the 95% rules don't apply).
 profile, as when CMD didn't start, it prints nothing and removes the file it made.
 samply exits 0 whatever CMD's status, so record's status says whether samply
 worked, not whether CMD did. samply comes from PATH
-(sandbox-setup installs it); it needs kernel.perf_event_paranoid at 1 or less, which
-`record` checks first ($PROFILE_TOP_PARANOID names another file to read, for tests).
+(sandbox-setup installs it; elsewhere, `cargo install samply`); on Linux it needs
+kernel.perf_event_paranoid at 1 or less, which `record` checks first where the
+setting exists ($PROFILE_TOP_PARANOID names another file to read, for tests).
 
 Exit status: 0; 1 samply failed or wrote no profile (the summary still printed when
 it wrote one); 2 usage, a profile that can't be read, perf events closed, no samply.
@@ -322,16 +323,21 @@ def record(args: argparse.Namespace) -> int:
     paranoid_file = Path(os.environ.get("PROFILE_TOP_PARANOID", PARANOID))
     try:
         paranoid = int(paranoid_file.read_text().strip())
+    except FileNotFoundError:
+        paranoid = None  # no such setting, as on macOS
     except (OSError, ValueError) as error:
         raise UsageError(f"can't read {paranoid_file}: {error}") from error
-    if paranoid > 1:
+    if paranoid is not None and paranoid > 1:
         raise UsageError(
             f"perf events are closed (kernel.perf_event_paranoid is {paranoid}); open"
             " them with: sudo sysctl kernel.perf_event_paranoid=1"
         )
     samply = shutil.which("samply")
     if samply is None:
-        raise UsageError("samply isn't on PATH: sandbox-setup's setup.py installs it")
+        raise UsageError(
+            "samply isn't on PATH: sandbox-setup's setup.py installs it, elsewhere"
+            " `cargo install samply`"
+        )
     if not args.command:
         raise UsageError("record needs a command after --")
     if args.output:

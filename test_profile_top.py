@@ -554,6 +554,19 @@ def test_record_names_a_paranoid_setting_it_cant_read(
     assert f"can't read {env['PROFILE_TOP_PARANOID']}" in result.stderr
 
 
+def test_record_skips_the_paranoid_check_where_there_is_no_such_setting(
+    tmp_path: Path, samply: tuple[dict[str, str], Path]
+) -> None:
+    """macOS has no /proc/sys/kernel/perf_event_paranoid, and samply works there."""
+    env, log = samply
+    Path(env["PROFILE_TOP_PARANOID"]).unlink()
+
+    result = run("record", "-n", "1", "--", "sleep", "1", env=env)
+
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().split()[0] == "record"
+
+
 def test_record_refuses_while_perf_events_are_closed(
     tmp_path: Path, samply: tuple[dict[str, str], Path]
 ) -> None:
@@ -577,3 +590,4 @@ def test_record_without_samply_names_where_it_comes_from(tmp_path: Path) -> None
     assert result.returncode == 2
     assert "samply" in result.stderr
     assert "sandbox-setup" in result.stderr
+    assert "cargo install samply" in result.stderr

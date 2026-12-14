@@ -713,9 +713,10 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   match, overall and of each process; `--callers REGEX` their nearest named
   callers. `profile-top record [--rate HZ] [-o FILE] -- CMD` records one command
   with samply and prints the same summary, the profile in a new file in `$TMPDIR`
-  unless `-o`. It needs samply on `PATH` (sandbox-setup installs it) and
-  `kernel.perf_event_paranoid` at 1 or less, which it checks (from
-  `$PROFILE_TOP_PARANOID` instead, for tests).
+  unless `-o`. It needs samply on `PATH` (sandbox-setup installs it; elsewhere,
+  `cargo install samply`) and, on Linux, `kernel.perf_event_paranoid` at 1 or
+  less, which it checks where the setting exists (from `$PROFILE_TOP_PARANOID`
+  instead, for tests).
 - **issue-todo**: a GitHub issue's task-list items across its body and every
   comment (`issue-todo show N`), which `gh issue view` splits between two
   commands, and ticking one where it lives (`issue-todo tick N MATCH --note

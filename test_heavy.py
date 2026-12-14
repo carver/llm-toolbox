@@ -794,20 +794,35 @@ def test_a_command_that_cant_be_run_exits_126(box, target):
     assert target in done.stderr
 
 
-def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(box, background):
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
+    box, background, unpinnable, system
+):
     # Linux pins each job to its cores; macOS can't, so its `cores` are a share.
     tmp_path, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pins = system == "this" and cores.pinnable()
     command, started, release = blocker(tmp_path, "a")
     a = background("--", *command, session="s-holder")
     wait_until(started.exists, "a to start")
 
-    shown = heavy(env, "status")
+    shown = heavy(env, "status", script=script)
     release.touch()
     finish(a)
 
     assert shown.returncode == 0, shown.stderr
     said = shown.stdout.count("not pinned")
-    assert said == (0 if cores.pinnable() else 1), shown.stdout
+    assert said == (0 if pins else 1), shown.stdout
+
+
+def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
+    _, _, env = box
+
+    shown = heavy(env, "status", script=unpinnable)
+
+    assert shown.returncode == 0, shown.stderr
+    assert "normal lane" in shown.stdout, shown.stdout
+    assert "not pinned" not in shown.stdout, shown.stdout
 
 
 def test_status_shows_how_long_jobs_ran_and_waited_and_the_holders_cores(

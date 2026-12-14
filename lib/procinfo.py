@@ -24,6 +24,12 @@ LINUX = Path("/proc/self/stat").exists()
 PROC = Path("/proc")
 RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
 LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026
+# How long a ps may take before it counts as failed. fifo runs one inside its lock,
+# so a hung ps would stall every session's queue; a status takes about 6 ms on
+# GitHub's macOS runner and a listing of every process tens of ms, so 5 s spares a
+# slow ps on a loaded machine yet holds the lock no longer than a waiter waits
+# before it names the holder (FIFO_LOCK_SECONDS, 5 by default).
+PS_SECONDS = 5.0
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun")
 MONTHS += ("Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -318,19 +324,32 @@ class _PsBackend:
 
 def _ps(*args: str) -> str:
     """ps's output, in the C locale and in UTC, so lstart reads the same whatever the
-    caller's time zone, with no hour that daylight saving time repeats. A ps that
-    fails other than by finding no such process (exit 1 with nothing printed) raises
-    Unknown."""
-    done = subprocess.run(
-        ["ps", *args],
-        capture_output=True,
-        env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"},
-        check=False,
-    )
-    out = done.stdout.decode(errors="replace")
-    if done.returncode and (done.returncode != 1 or out.strip()):
+    caller's time zone, with no hour that daylight saving time repeats; "" when it
+    found no such process: exit 1 with nothing on either stream, as the runner's
+    `ps -p 99998` did. Anything else that isn't exit 0 with output raises Unknown,
+    as does a ps that takes over PS_SECONDS: Apple's ps exits 0 printing nothing
+    after "Failure calling sysctl" (adv_cmds ps.c), and exits 1 with a message
+    from its errx calls."""
+    try:
+        done = subprocess.run(
+            ["ps", *args],
+            capture_output=True,
+            env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"},
+            check=False,
+            timeout=PS_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
         raise Unknown(
-            f"ps {' '.join(args)} failed: {done.stderr.decode(errors='replace').strip()}"
+            f"ps {' '.join(args)} gave no answer in {PS_SECONDS:g} s"
+        ) from None
+    out = done.stdout.decode(errors="replace")
+    err = done.stderr.decode(errors="replace").strip()
+    if done.returncode == 1 and not out.strip() and not err:
+        return ""
+    if done.returncode or not out.strip():
+        raise Unknown(
+            f"ps {' '.join(args)} exited {done.returncode}:"
+            f" {err or 'no output and no reason given'}"
         )
     return out
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import macos_only
+from conftest import macos_only, tool_first_on_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
@@ -363,6 +363,53 @@ def test_a_strict_walk_of_a_listing_that_lacks_a_link_is_unknown() -> None:
 
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
+
+
+def fake_ps(tmp_path, monkeypatch, body: str) -> None:
+    """A `ps` first on PATH whose shell script is `body`."""
+    tool_first_on_path(tmp_path / "fake-ps", monkeypatch, "ps", f"#!/bin/sh\n{body}\n")
+
+
+def test_a_ps_that_exits_1_printing_nothing_says_there_is_no_such_process(
+    tmp_path, monkeypatch
+) -> None:
+    """What `ps -p 99998` did on the runner: exit 1, both streams empty."""
+    fake_ps(tmp_path, monkeypatch, "exit 1")
+
+    assert procinfo._PsBackend().status(99998) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "echo 'ps: Failure calling sysctl' >&2; exit 0",
+        "exit 0",
+        "echo 'ps: illegal option' >&2; exit 1",
+        "exit 2",
+    ],
+    ids=["sysctl-failed-exit-0", "silent-exit-0", "message-exit-1", "exit-2"],
+)
+def test_a_ps_that_failed_printing_no_status_is_unknown_not_no_such_process(
+    tmp_path, monkeypatch, body: str
+) -> None:
+    """Apple's ps returns 0 after "Failure calling sysctl" (adv_cmds ps.c), and its
+    errx paths exit 1 with a message: none of these says the process is gone, and a
+    holder read as gone lets a second job into its lane."""
+    fake_ps(tmp_path, monkeypatch, body)
+
+    with pytest.raises(procinfo.Unknown):
+        procinfo._PsBackend().status(os.getpid())
+
+
+def test_a_ps_that_hangs_is_unknown_once_its_time_is_up(tmp_path, monkeypatch) -> None:
+    """fifo asks inside its lock: a ps that never answers would stall every queue."""
+    fake_ps(tmp_path, monkeypatch, "exec sleep 5")
+    monkeypatch.setattr(procinfo, "PS_SECONDS", 0.2)
+    began = time.monotonic()
+
+    with pytest.raises(procinfo.Unknown):
+        procinfo._PsBackend().status(os.getpid())
+    assert time.monotonic() - began < 3
 
 
 # `lsof -a -u UID -d cwd,txt -Fpfn` as the runner printed it for two processes, with

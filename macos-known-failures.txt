@@ -451,10 +451,6 @@ test_dev_hooks.py::test_the_lint_reads_whats_staged_not_the_work_tree
 ## small fix, apply-edits: macOS's /bin/sh is bash, which parses what a POSIX sh refuses
 test_apply_edits.py::test_a_bash_array_breaks_only_an_sh_script[#!/bin/sh-True]
 
-## small fix, lib/thirdparty.py: macOS's patch reads a patch differently from GNU patch
-test_thirdparty.py::test_patch_round_trip_edits_adds_and_deletes_files
-test_thirdparty.py::test_reverse_copy_recovers_the_original
-
 ## mutate-check: stopped mid-run by a signal, a test sometimes sees exit 1, not 128 + the signal; cause not yet diagnosed, the tool or the test's timing. Non-strict, so these can't fail on macOS
 test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[1] # flaky: failed one run in four
 test_mutate_check.py::test_diff_puts_the_code_back_when_stopped_mid_run[15] # flaky: as [1] and [2]

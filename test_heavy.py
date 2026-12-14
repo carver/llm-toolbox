@@ -501,22 +501,48 @@ def test_the_systems_counters_name_every_core_and_never_go_down():
         assert ticks.total >= before[core].total, (core, before[core], ticks)
 
 
-def test_the_systems_counters_tick_at_clk_tck_and_count_a_spinning_child():
-    """Every core's counters gain SC_CLK_TCK ticks a second, whatever runs, and a
-    child that spins a core for a second shows in the busy ones: so a share and a
-    busy time in seconds mean what they say. Noise from other work only adds busy
-    ticks, so the bound is on the child's own CPU time."""
+def test_the_systems_counters_tick_at_clk_tck():
+    """Every core's counters gain SC_CLK_TCK ticks a second, whatever runs: so a busy
+    time in seconds means what it says."""
     tick = os.sysconf("SC_CLK_TCK")
-    spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
     began, before = time.monotonic(), cores.counters(cores.snapshot())
-    child = subprocess.Popen([sys.executable, "-c", spin])
-    _, _, usage = os.wait4(child.pid, 0)
+    time.sleep(0.5)
     after, ended = cores.counters(cores.snapshot()), time.monotonic()
 
     total = sum(after[c].total - before[c].total for c in before) / len(before)
-    busy = sum(after[c].busy - before[c].busy for c in before)
     assert total == pytest.approx((ended - began) * tick, rel=0.25)
-    assert busy >= 0.8 * (usage.ru_utime + usage.ru_stime) * tick > 0
+
+
+def machine_busy_while(action):
+    """The machine's busy share, every core's, over action's run, from the system's
+    counters."""
+    before = cores.snapshot()
+    action()
+    after = cores.snapshot()
+    return cores.busy(before, after, list(cores.counters(after)))
+
+
+def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
+    """Over a second this process sleeps, and then a second a child spins one core:
+    the spin reads at least half a core's share busier, and the sleep under all busy.
+    A source with its states out of order fails one or the other: one that files idle
+    ticks as busy reads both seconds all busy, and one that swaps idle and user reads
+    the spin as idle time. Other work on a noisy runner moves both readings, so it
+    gets five tries for the spin to show."""
+    spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
+    margin = 0.5 / len(cores.counters(cores.snapshot()))
+    seen = []
+    for _ in range(5):
+        idle = machine_busy_while(lambda: time.sleep(1))
+        spinning = machine_busy_while(
+            lambda: subprocess.run([sys.executable, "-c", spin], check=True)
+        )
+        seen.append((round(idle, 3), round(spinning, 3)))
+        if spinning - idle >= margin:
+            break
+
+    assert spinning - idle >= margin, (margin, seen)
+    assert min(idle for idle, _ in seen) < 0.99, seen
 
 
 def test_a_32_bit_counter_that_wraps_reads_as_the_ticks_that_passed():

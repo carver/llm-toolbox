@@ -314,9 +314,15 @@ class _PsBackend:
         return found
 
     def status(self, pid: int) -> Status | None:
-        return parse_status(
-            _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
-        )
+        try:
+            text = _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
+        except Unknown:
+            # The kernel's own answer: no such process (on macOS, or a zombie,
+            # which has ended too), so the failure hides nothing.
+            if not exists(pid):
+                return None
+            raise
+        return parse_status(text)
 
     def inside(self, folder: Path) -> set[int]:
         return {

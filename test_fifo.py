@@ -487,6 +487,8 @@ def test_on_linux_a_holders_start_is_its_own_stat_field_22(own_start_unread):
     assert fifo.Holder.mine().start == stat.rpartition(")")[2].split()[19]
 
 
+# The child runs no thread's code: it reads, writes a pipe and exits at once.
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
 def test_a_forked_child_reads_its_own_start_not_its_parents(monkeypatch):
     """The child may hold a pid its parent's parent had, after that one ended: the
     start cached for that pid is not the child's. The child here poses as holding

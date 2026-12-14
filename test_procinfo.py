@@ -417,6 +417,21 @@ def test_a_ps_that_failed_printing_no_status_is_unknown_not_no_such_process(
         procinfo._PsBackend().status(os.getpid())
 
 
+def test_a_ps_that_failed_for_a_pid_the_system_has_no_process_for_says_none(
+    tmp_path, monkeypatch, child
+) -> None:
+    """macOS's ps fails for a pid past its PID_MAX (99999): on the runner, the tests'
+    jobs with pid 999999 read as still running once a failed ps was Unknown.
+    getpgid, which the kernel answers, then says there is no such process, so the
+    failure says nothing a caller must fear."""
+    child.kill()
+    child.wait()
+    fake_ps(tmp_path, monkeypatch, "echo 'ps: process id too large' >&2; exit 1")
+
+    assert procinfo._PsBackend().status(child.pid) is None
+    assert procinfo._PsBackend().status(999999999) is None
+
+
 def test_a_ps_that_hangs_is_unknown_once_its_time_is_up(tmp_path, monkeypatch) -> None:
     """fifo asks inside its lock: a ps that never answers would stall every queue."""
     fake_ps(tmp_path, monkeypatch, "exec sleep 5")

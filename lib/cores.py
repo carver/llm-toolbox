@@ -14,7 +14,6 @@ from typing import NamedTuple
 import mach
 
 STAT = Path("/proc/stat")
-HAS_STAT = STAT.exists()  # else the counters come from Mach
 
 
 class Ticks(NamedTuple):
@@ -70,13 +69,24 @@ def span(cpus):
     return ",".join(map(str, cpus))
 
 
+def system_file(stand_in, path):
+    """The file to read one of the system's measures from: stand_in when one is named
+    (the tests'), else path (a /proc file) where it exists, else None, for the
+    system's other source, as on macOS, which has no /proc. heavy asks it at every
+    read of /proc/stat, /proc/meminfo and /proc/loadavg alike."""
+    if stand_in:
+        return Path(stand_in)
+    return path if path.exists() else None
+
+
 def snapshot(path=None):
     """Every core's counters as /proc/stat's text: the file at path when one is named
     (the tests' stand-ins), else /proc/stat where it exists, else Mach's ticks
     (`cpuN user nice system idle`). OSError when they can't be read."""
-    if path is None and not HAS_STAT:
+    found = system_file(path, STAT)
+    if found is None:
         return mach_ticks().text()
-    return Path(path or STAT).read_text()
+    return found.read_text()
 
 
 WORD = 2**32  # Mach's counters are 32-bit

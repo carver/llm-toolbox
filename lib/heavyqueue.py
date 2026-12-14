@@ -73,6 +73,7 @@ import cores
 import fifo
 import heavyhistory
 import heavyjobs
+import mach
 import machinespeed
 import perfpromises
 import procinfo
@@ -261,7 +262,10 @@ def busy_seconds(watched):
 
 def sccache_seconds():
     """The CPU-seconds sccache's servers and the compilers they reaped have used, from
-    /proc (or the HEAVY_SCCACHE_CPU file, the tests' stand-in)."""
+    /proc (or the HEAVY_SCCACHE_CPU file, the tests' stand-in). Without /proc, as on
+    macOS, 0: `ps` there gives a process's own CPU time but not its reaped children's,
+    the compilers', even with -S. So a job's compiles on a server that was running
+    before it count as other work there, not as the job's."""
     fake = os.environ.get("HEAVY_SCCACHE_CPU")
     if fake:
         return float(Path(fake).read_text())
@@ -445,12 +449,21 @@ def speed_words(start, end):
     return words
 
 
+MEMINFO = Path("/proc/meminfo")
+
+
 def free_memory():
-    """MemAvailable in bytes, from /proc/meminfo (or the HEAVY_MEMINFO file), or None
+    """MemAvailable in bytes, from /proc/meminfo (or the HEAVY_MEMINFO file); without
+    the file, as on macOS, what Mach counts free (lib/mach.py's free_bytes); or None
     when it can't be read."""
-    source = os.environ.get("HEAVY_MEMINFO") or "/proc/meminfo"
+    source = cores.system_file(os.environ.get("HEAVY_MEMINFO"), MEMINFO)
+    if source is None:
+        try:
+            return mach.free_bytes()
+        except OSError:
+            return None
     try:
-        text = Path(source).read_text()
+        text = source.read_text()
     except OSError:
         return None
     for line in text.splitlines():
@@ -473,7 +486,9 @@ def memory_short(floor=SHARE_MEMORY):
 
 def oom_kills():
     """How many processes the out-of-memory killer has ended since the VM booted,
-    from /proc/vmstat (or the HEAVY_VMSTAT file), or None when it can't be read."""
+    from /proc/vmstat (or the HEAVY_VMSTAT file), or None when it can't be read, as
+    on macOS, which keeps no such count: a failed job there never hears that the
+    killer may have taken one of its processes."""
     source = os.environ.get("HEAVY_VMSTAT") or "/proc/vmstat"
     try:
         text = Path(source).read_text()

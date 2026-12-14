@@ -39,6 +39,12 @@ Gotchas it handles for you:
   - weston runs with --debug, which weston-screenshooter needs.
 Apps that only redraw on input (egui, for example) may need a "move" action
 before a screenshot shows a state change.
+
+Linux only: the headless displays it starts (Xvfb, weston) and the tools that
+drive them are what Linux packages; it doesn't run elsewhere.
+
+Exit status: 0 done; 1 the display or the app failed, or a window never came;
+2 usage error; 3 a display tool is missing, or the system isn't Linux.
 """
 
 import argparse
@@ -333,6 +339,13 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 2
+    if sys.platform != "linux":
+        print(
+            "gui-shot: Linux only: it runs the app on a headless Xvfb or weston"
+            " display, as Linux packages them",
+            file=sys.stderr,
+        )
+        return 3
     missing = missing_tools(args.backend)
     if missing:
         pkgs = " ".join(sorted(set(missing.values())))

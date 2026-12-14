@@ -389,7 +389,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   Wayland), clicks and types into it, and saves screenshots. For checking a
   desktop app's UI from a sandbox with no screen. `gui-shot -h` lists the
   actions. Prints the apt command if Xvfb, xdotool, ImageMagick or weston is
-  missing.
+  missing. Linux only: elsewhere it says so and exits 3.
 
 - **new-egui-app**: starts a Rust egui desktop app for GNOME on Wayland
   from `templates/egui-app`: glow renderer, app id matched to the `.desktop`

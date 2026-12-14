@@ -691,7 +691,7 @@ def test_a_command_that_reads_the_terminal_isnt_stopped(box):
     command = f"{SCRIPT} -- sh -c 'read line; echo \"$line\" > {out}'"
 
     done = subprocess.run(
-        ["script", "-qec", command, "/dev/null"],
+        in_a_terminal(command),
         input="hello\n",
         env=env,
         cwd=tmp_path,
@@ -705,13 +705,22 @@ def test_a_command_that_reads_the_terminal_isnt_stopped(box):
     assert out.read_text() == "hello\n"
 
 
+def in_a_terminal(command):
+    """The arguments that run the shell command `command` in a new terminal, through
+    script(1): util-linux's takes it with -c, BSD's (macOS) as the words after the
+    file it writes."""
+    if sys.platform == "linux":
+        return ["script", "-qec", command, "/dev/null"]
+    return ["script", "-q", "/dev/null", "sh", "-c", command]
+
+
 def script_feeds_its_command():
     """Whether script(1) hands its input to the command it runs. Inside own-pids, on a
     machine whose sudo has `Defaults use_pty`, the command reads an empty line. A
     probe past 30 s counts as no."""
     try:
         done = subprocess.run(
-            ["script", "-qec", "sh -c 'read line; echo \"got:$line\"'", "/dev/null"],
+            in_a_terminal("sh -c 'read line; echo \"got:$line\"'"),
             input="hello\n",
             capture_output=True,
             text=True,

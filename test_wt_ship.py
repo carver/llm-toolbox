@@ -6,6 +6,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,9 @@ import pytest
 from conftest import macos_only, path_without
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "wt-ship"
+sys.path.insert(0, str(SCRIPT.parent.parent / "lib"))
+import fifo
+import procinfo
 
 
 def git(cwd, *args):
@@ -545,7 +549,9 @@ def moving_check(main, moves):
         "agent-pre-commit",
         f'echo x >> "{ran}"; [ "$(wc -l < "{ran}")" -gt {moves} ] && exit 0; '
         "unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX; "
-        f'cd "{main}" && echo z >> c.py && git add c.py && git commit -qm "Race $(wc -l < "{ran}")"',
+        # tr: BSD wc pads its count with spaces.
+        f'cd "{main}" && echo z >> c.py && git add c.py'
+        f' && git commit -qm "Race $(wc -l < "{ran}" | tr -d " ")"',
     )
     return ran
 
@@ -889,8 +895,8 @@ def test_local_folds_fixups_into_the_commits_they_fix(setup):
 
 
 def start_time(pid):
-    """A process's start time, field 22 of /proc/PID/stat, after the command name."""
-    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    """A process's start time, as wt-ship stamps it in a flag (lib/fifo.py)."""
+    return fifo.started(pid)
 
 
 def holder_flag(proc, host=None):
@@ -1955,11 +1961,8 @@ def test_a_landing_that_adds_the_check_kept_in_the_tree_lands(setup):
 
 def alive(pid):
     """Whether a process runs under `pid`, a zombie counting as ended."""
-    stat = Path(f"/proc/{pid}/stat")
-    try:
-        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except (FileNotFoundError, IndexError):
-        return False
+    status = procinfo.status(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def test_an_inherited_commit_mark_doesnt_spare_a_landing_the_full_check(setup):

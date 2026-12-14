@@ -97,17 +97,26 @@ def lines(path):
     return path.read_text().splitlines() if path.exists() else []
 
 
-def state(pid):
-    """The process's state letter, from /proc/PID/stat."""
-    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+def stopped(pid):
+    """Whether the process is stopped, read through lib/procinfo.py."""
+    return procinfo.status(pid).state == procinfo.STOPPED
 
 
 def pending(pid, signum):
-    """Whether signum waits, blocked, for the whole process."""
-    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-        if line.startswith("ShdPnd:"):
-            return bool(int(line.split()[1], 16) >> (signum - 1) & 1)
-    return False
+    """Whether signum waits, blocked, for the whole process: /proc/PID/status's
+    ShdPnd mask on Linux, ps's `pending` mask elsewhere (macOS)."""
+    if procinfo.LINUX:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("ShdPnd:"):
+                return bool(int(line.split()[1], 16) >> (signum - 1) & 1)
+        return False
+    mask = subprocess.run(
+        ["ps", "-o", "pending=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return bool(int(mask, 16) >> (signum - 1) & 1)
 
 
 def record(folder, pid, host=None):
@@ -125,7 +134,7 @@ def test_a_waiter_names_a_stopped_holder_once_and_waits_for_it(tmp_path, helpers
     holder, _ = start("holder")
     wait_until(lambda: "holder got" in lines(log), "the holder to take the lock")
     os.kill(holder.pid, signal.SIGSTOP)  # SIGSTOP: the stuck holder is the scenario
-    wait_until(lambda: state(holder.pid) == "T", "the holder to stop")
+    wait_until(lambda: stopped(holder.pid), "the holder to stop")
     for name in ("first", "second"):
         (tmp_path / f"{name}.release").touch()
     _, first_err = start("first", env={"FIFO_LOCK_SECONDS": "0.1"})
@@ -197,7 +206,7 @@ def test_a_holder_on_another_host_is_named_with_it_and_never_called_stopped(
     wait_until(lambda: "holder got" in lines(log), "the holder to take the lock")
     # A PID here that is stopped tells nothing about one on another host.
     os.kill(holder.pid, signal.SIGSTOP)  # SIGSTOP: a helper, stopped holding the lock
-    wait_until(lambda: state(holder.pid) == "T", "the holder to stop")
+    wait_until(lambda: stopped(holder.pid), "the holder to stop")
     record(queue, holder.pid, host="far-away")
     (tmp_path / "waiter.release").touch()
     _, err = start("waiter", env={"FIFO_LOCK_SECONDS": "0.1"})
@@ -217,16 +226,16 @@ def test_a_terminal_stop_inside_the_lock_waits_for_its_release(tmp_path, helpers
     wait_until(lambda: "holder got" in lines(log), "the holder to take the lock")
     os.kill(holder.pid, signal.SIGTSTP)
     wait_until(
-        lambda: state(holder.pid) == "T" or pending(holder.pid, signal.SIGTSTP),
+        lambda: stopped(holder.pid) or pending(holder.pid, signal.SIGTSTP),
         "the stop to land",
     )
-    assert state(holder.pid) != "T", "stopped while it held the lock"
+    assert not stopped(holder.pid), "stopped while it held the lock"
 
     (tmp_path / "holder.release").touch()
     (tmp_path / "next.release").touch()
     start("next")
     wait_until(lambda: "next got" in lines(log), "another process to take the lock")
-    wait_until(lambda: state(holder.pid) == "T", "the holder to stop once it let go")
+    wait_until(lambda: stopped(holder.pid), "the holder to stop once it let go")
 
 
 def test_a_terminal_stop_waits_while_an_outer_lock_is_held_too(tmp_path, helpers):
@@ -241,17 +250,17 @@ def test_a_terminal_stop_waits_while_an_outer_lock_is_held_too(tmp_path, helpers
     wait_until(lambda: "waiting" in err.read_text(), "it to wait for the lane's lock")
     os.kill(both.pid, signal.SIGTSTP)
     wait_until(
-        lambda: state(both.pid) == "T" or pending(both.pid, signal.SIGTSTP),
+        lambda: stopped(both.pid) or pending(both.pid, signal.SIGTSTP),
         "the stop to land",
     )
-    assert state(both.pid) != "T", "stopped while it held the outer lock"
+    assert not stopped(both.pid), "stopped while it held the outer lock"
 
     (tmp_path / "lane.release").touch()
     (tmp_path / "next.release").touch()
     wait_until(lambda: "both releasing" in lines(log), "it to take both locks")
     start("next")
     wait_until(lambda: "next got" in lines(log), "another process to take the outer")
-    wait_until(lambda: state(both.pid) == "T", "it to stop once it let go of both")
+    wait_until(lambda: stopped(both.pid), "it to stop once it let go of both")
 
 
 def test_heavy_names_a_stopped_holder_of_its_queues_lock_and_runs_after_it(
@@ -263,7 +272,7 @@ def test_heavy_names_a_stopped_holder_of_its_queues_lock_and_runs_after_it(
     holder, _ = start("holder", folders=[queue])
     wait_until(lambda: "holder got" in lines(log), "the holder to take the lock")
     os.kill(holder.pid, signal.SIGSTOP)  # SIGSTOP: the stuck holder is the scenario
-    wait_until(lambda: state(holder.pid) == "T", "the holder to stop")
+    wait_until(lambda: stopped(holder.pid), "the holder to stop")
     err = tmp_path / "heavy.err"
     job = subprocess.Popen(
         [str(ROOT / "bin" / "heavy"), "--", "sh", "-c", f'echo "heavy ran" >> "{log}"'],

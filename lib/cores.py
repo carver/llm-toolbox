@@ -85,26 +85,41 @@ WORD = 2**32  # Mach's counters are 32-bit
 class Carried:
     """A 32-bit tick source's counters carried past their wraps, for this process:
     each read adds what every counter gained since the last, modulo 2**32, so two
-    reads a wrap apart differ by the ticks that passed, not by minus four billion.
-    A counter that went back by less than half the range read as gaining nothing. At
+    reads a wrap apart differ by the ticks that passed, not by minus four billion. At
     100 ticks a second a counter wraps after 497 days of one state on one core; the
-    first read starts from the raw counts, since only differences are read."""
+    first read starts from the raw counts, since only differences are read.
 
-    def __init__(self, read):
+    A read that can't be right adds nothing, so it reads as no time passed: one where
+    a core gained more ticks than twice the wall time since the last read, and a
+    second, could hold (a counter that stepped back reads modulo 2**32 as a gain of
+    up to 2**32 ticks), and one where the cores changed in number, after which the
+    cores still there keep their counts and a new one starts from 0. So no count
+    ever goes down."""
+
+    def __init__(self, read, clock=time.monotonic):
         """read: a function giving each core's (user, system, idle, nice) ticks, in
-        core order."""
-        self.read, self.raw, self.counts = read, None, None
+        core order; clock: the seconds, to judge a gain by."""
+        self.read, self.clock = read, clock
+        self.raw = self.counts = self.when = None
 
     def text(self):
-        raw = self.read()
-        if self.raw is None or len(raw) != len(self.raw):
+        raw, when = self.read(), self.clock()
+        if self.raw is None:
             self.counts = [list(core) for core in raw]
+        elif len(raw) != len(self.raw):
+            kept = self.counts + [[0] * len(core) for core in raw]
+            self.counts = kept[: len(raw)]
         else:
-            for counts, old, new in zip(self.counts, self.raw, raw, strict=True):
-                for state, (was, now) in enumerate(zip(old, new, strict=True)):
-                    gained = (now - was) % WORD
-                    counts[state] += 0 if gained >= WORD // 2 else gained
-        self.raw = raw
+            gains = [
+                [(now - was) % WORD for was, now in zip(old, new, strict=True)]
+                for old, new in zip(self.raw, raw, strict=True)
+            ]
+            most = (2 * (when - self.when) + 1) * os.sysconf("SC_CLK_TCK")
+            if all(sum(gained) <= most for gained in gains):
+                for counts, gained in zip(self.counts, gains, strict=True):
+                    for state, ticks in enumerate(gained):
+                        counts[state] += ticks
+        self.raw, self.when = raw, when
         return "".join(
             f"cpu{n} {user} {nice} {system} {idle}\n"
             for n, (user, system, idle, nice) in enumerate(self.counts)

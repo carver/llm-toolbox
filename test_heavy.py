@@ -545,22 +545,60 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     assert min(idle for idle, _ in seen) < 0.99, seen
 
 
+def carried(*reads):
+    """A Carried over reads, each (seconds since the first, every core's ticks), and
+    each of its snapshots as counters."""
+    clock = iter(when for when, _ in reads)
+    ticks = iter(read for _, read in reads)
+    source = cores.Carried(lambda: next(ticks), clock=lambda: next(clock))
+    return [cores.counters(source.text()) for _ in reads]
+
+
 def test_a_32_bit_counter_that_wraps_reads_as_the_ticks_that_passed():
     """Mach's counters are 32-bit: two reads across a wrap differ by the ticks
-    between them, and a counter that steps back reads as no time passed."""
-    reads = iter(
-        [
-            [(2**32 - 10, 5, 100, 0)],
-            [(20, 5, 150, 0)],  # user wrapped: 30 more ticks
-            [(18, 5, 160, 0)],  # user went back 2: none
-        ]
+    between them."""
+    first, second = carried(
+        (0, [(2**32 - 10, 5, 100, 0)]),
+        (1, [(20, 5, 150, 0)]),  # user wrapped: 30 more ticks
     )
-    ticks = cores.Carried(lambda: next(reads))
 
-    first, second, third = (cores.counters(ticks.text())[0] for _ in range(3))
+    assert (second[0].busy - first[0].busy, second[0].total - first[0].total) == (
+        30,
+        80,
+    )
 
-    assert (second.busy - first.busy, second.total - first.total) == (30, 80)
-    assert (third.busy - second.busy, third.total - second.total) == (0, 10)
+
+@pytest.mark.parametrize(
+    "back", [2, 2**31 + 5], ids=["a little", "past half the range"]
+)
+def test_a_counter_that_steps_back_reads_as_no_time_passed(back):
+    """Read modulo 2**32, a step back is a gain of nearly 2**32 ticks, or of up to
+    2**31 for one past half the range: more than a second's wall time holds on any
+    core, so the sample reads as no time passed, not as millions of CPU-seconds."""
+    first, second, third = carried(
+        (0, [(2**31 + 100, 5, 100, 0)]),
+        (1, [(2**31 + 100 - back, 5, 160, 0)]),
+        (2, [(2**31 + 130 - back, 5, 230, 0)]),  # and then 30 busy, 70 idle
+    )
+
+    assert (second[0].busy - first[0].busy, second[0].total - first[0].total) == (0, 0)
+    assert (third[0].busy - second[0].busy, third[0].total - second[0].total) == (
+        30,
+        100,
+    )
+
+
+def test_a_core_count_change_after_a_wrap_never_takes_ticks_back():
+    """The cores a sample names change (one comes or goes): the counts carried past
+    a wrap stay, so no core's ticks go down, which would read as a negative busy
+    time; that read is no time passed."""
+    _, second, third = carried(
+        (0, [(2**32 - 10, 5, 100, 0)]),
+        (1, [(20, 5, 150, 0)]),  # user wrapped
+        (2, [(25, 5, 160, 0), (0, 0, 50, 0)]),  # and a second core appears
+    )
+
+    assert (third[0].busy - second[0].busy, third[0].total - second[0].total) == (0, 0)
 
 
 def test_without_prctl_die_with_parent_does_nothing(monkeypatch):

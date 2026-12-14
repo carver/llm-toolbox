@@ -284,7 +284,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   In both modes each run of CMD goes through a copy of own-pids, made at the
   start, in a PID namespace of its own, so a mutant that signals every process it
   sees (a negated check of which to kill) can't kill the user's agent sessions.
-  Without passwordless sudo it refuses, exit 2, unless `--unisolated`;
+  Without Linux and passwordless sudo it refuses, exit 2, unless `--unisolated`
+  (on macOS, the only way it runs);
   `$MUTATE_CHECK_OWN_PIDS` names a stand-in for own-pids in the tests. It refuses
   a CMD that runs heavy, which can't see other sessions' jobs from inside: run
   `heavy -- mutate-check ...`; a heavy run deeper, from a script or `make`, refuses
@@ -301,7 +302,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$OWN_PIDS_GRACE` seconds (5) later the namespace is killed. `own-pids --check`
   says whether this machine can make one. CMD gets `OWN_PIDS=1`, and heavy
   refuses its shared queue when it sees it. Exits with CMD's status, or 125 when
-  no namespace was made. mutate-check runs every mutant through it.
+  no namespace was made, as on any system but Linux, where it says so before
+  calling sudo. mutate-check runs every mutant through it.
 - **conflicts**: `conflicts FILE` lists a file's conflict hunks, numbered, with
   each side and its marker label; `conflicts FILE N SIDE` (or `all SIDE`)
   resolves them as `ours`, `theirs`, `both` or `base`, and the triples repeat,

@@ -94,6 +94,35 @@ def test_a_double_angle_inside_quotes_opens_no_heredoc():
     assert heredocs("echo $((1<<2))\n") == []
 
 
+# temp_root()
+
+
+def test_the_temp_root_is_tmpdir_when_claude_code_keeps_its_folder_there(
+    monkeypatch, tmp_path
+):
+    monkeypatch.delenv("REFUSED_SCRATCH_ROOT")
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    (tmp_path / f"claude-{os.getuid()}").mkdir()
+    assert refused.temp_root() == tmp_path
+
+
+def test_the_temp_root_is_tmp_when_tmpdir_holds_no_claude_folder(monkeypatch, tmp_path):
+    """macOS sets TMPDIR to /var/folders/.../T/ while Claude Code uses /tmp there."""
+    monkeypatch.delenv("REFUSED_SCRATCH_ROOT")
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    assert refused.temp_root() == Path("/tmp")
+
+
+def test_claude_codes_own_override_wins_whatever_it_holds(monkeypatch, tmp_path):
+    monkeypatch.delenv("REFUSED_SCRATCH_ROOT")
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "mine"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    (tmp_path / f"claude-{os.getuid()}").mkdir()
+    assert refused.temp_root() == tmp_path / "mine"
+
+
 # ending()
 
 

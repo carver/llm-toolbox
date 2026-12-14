@@ -14,7 +14,9 @@ found in the directory lib/maintree.py's walk gives it, past each `cd`; one whos
 directory or file name isn't certain, such as `> "$out"`, is left out. A file counts
 when it is in the main tree of a repo with an agent check (an executable
 agent-pre-commit among its hooks, as agent-commit-gate's refusal reads it), outside
-.git, and not ignored by git. It says nothing when the repo is in the state that lets
+.git, and not ignored by git, judged by its real path: an edit of a link into a main
+tree, such as ~/.claude/CLAUDE.md, gets the note, naming the link and the file it
+points to. It says nothing when the repo is in the state that lets
 agent-commit-gate's commits through there: an unborn HEAD, a submodule, or a merge,
 cherry-pick, revert or rebase in progress. It never blocks, says nothing on input it
 can't read, and exits 0. install.py registers it in ~/.claude/settings.json.
@@ -137,11 +139,18 @@ def main_tree_of(path, places):
     return where
 
 
+def name_of(given, real, top):
+    """The file's name in the tree, after the path given when that is a link."""
+    name = str(real.relative_to(top))
+    return f"{given} (a link to {name})" if given.is_symlink() else name
+
+
 def note(by_repo):
-    """The note for the files written in main trees, grouped by the tree's top."""
+    """The note for the files written in main trees, grouped by the tree's top:
+    {top: {real path: path given}}."""
     parts = []
     for top, paths in by_repo.items():
-        names = [str(p.relative_to(top)) for p in paths]
+        names = [name_of(given, real, top) for real, given in paths.items()]
         shown = ", ".join(names[:SHOWN])
         if len(names) > SHOWN:
             shown += f" and {len(names) - SHOWN} more"
@@ -181,10 +190,13 @@ def main():
     try:
         event = json.load(sys.stdin)
         places, by_repo = {}, {}
-        for path in dict.fromkeys(paths_of(event)):
-            where = main_tree_of(path, places)
+        # Real paths, as git gives the tree's top: macOS's /tmp is /private/tmp,
+        # and ~/.claude/CLAUDE.md can be a link into a repo.
+        for given in paths_of(event):
+            real = Path(os.path.realpath(given))
+            where = main_tree_of(real, places)
             if where is not None:
-                by_repo.setdefault(where.top, []).append(path)
+                by_repo.setdefault(where.top, {}).setdefault(real, given)
     except Exception:  # noqa: BLE001 - a note that can't be worked out says nothing
         return 0
     if by_repo:

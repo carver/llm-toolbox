@@ -22,7 +22,9 @@ Environment:
                           temp root (the tests set it)
     CLAUDE_CODE_TMPDIR    Claude Code's temp root, when set
     TMPDIR, TMP, TEMP     else the first of these that is set, as Node's os.tmpdir()
-                          reads them on Linux, else /tmp
+                          reads them on Linux, when it holds claude-<uid>/; else
+                          /tmp, Claude Code's default on macOS, where TMPDIR is
+                          always set
 """
 
 import hashlib
@@ -102,9 +104,16 @@ def session_folder(event):
 
 
 def temp_root():
-    for name in ("REFUSED_SCRATCH_ROOT", "CLAUDE_CODE_TMPDIR", "TMPDIR", "TMP", "TEMP"):
+    for name in ("REFUSED_SCRATCH_ROOT", "CLAUDE_CODE_TMPDIR"):
         if value := os.environ.get(name):
             return Path(value)
+    # Node's os.tmpdir(), which Claude Code uses on Linux; on macOS it uses /tmp
+    # though TMPDIR is always set there, so that one holds no claude-<uid>/.
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        if value := os.environ.get(name):
+            if (Path(value) / f"claude-{os.getuid()}").is_dir():
+                return Path(value)
+            break
     return Path("/tmp")
 
 

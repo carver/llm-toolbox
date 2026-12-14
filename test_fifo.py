@@ -390,6 +390,36 @@ def test_taking_the_lock_again_reads_the_takers_own_start_once(tmp_path):
     assert counted.stdout.strip() == "1", counted
 
 
+def test_a_slot_whose_holder_let_go_during_the_check_reads_free(tmp_path):
+    """The check may take a while (a ps on macOS), and the holder may let go
+    meanwhile: the slot is free then, not an error."""
+    slot = tmp_path / "slot"
+    slot.write_text("s-old 2026-12-13T00:00:00+00:00 host=h pid=1 start=1\n")
+
+    def let_go_then_stale(holder):
+        fifo.release(slot, slot.read_text())
+        return True
+
+    assert fifo.slot_text(slot, tmp_path, stale=let_go_then_stale) is None
+
+
+def test_a_slot_taken_anew_during_the_check_keeps_its_new_holder(tmp_path):
+    """The old holder lets go and another takes the slot while the old one's check
+    runs: the new holder's slot stays, or two jobs would share one lane."""
+    slot = tmp_path / "slot"
+    old = "s-old 2026-12-13T00:00:00+00:00 host=h pid=1 start=1\n"
+    new = "s-new 2026-12-13T00:00:01+00:00 host=h pid=2 start=2\n"
+    slot.write_text(old)
+
+    def handed_over_then_stale(holder):
+        fifo.release(slot, old)
+        assert fifo.take(slot, new, tmp_path)
+        return holder.session == "s-old"
+
+    assert fifo.slot_text(slot, tmp_path, stale=handed_over_then_stale) == new
+    assert slot.read_text() == new
+
+
 def test_a_holder_line_reads_back_as_the_same_live_holder():
     mine = fifo.Holder.mine()
     parsed = fifo.Holder.parse(mine.line())

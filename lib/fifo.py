@@ -315,11 +315,16 @@ def ahead(folder, entry):
 def slot_text(slot, folder, stale=Holder.gone):
     """The text of the slot at path slot, or None when it's free. A slot whose holder
     is stale (by default, its process has ended) is cleared first, under the queue's
-    lock."""
+    lock, and only while it still holds the text judged: the check can take a while
+    (a ps on macOS), and its holder may let go meanwhile, and another take it, since
+    taking and letting go don't wait for this lock."""
     with locked(folder):
         text = read(slot)
         if text is not None and stale(Holder.parse(text)):
-            slot.unlink()
+            now = read(slot)
+            if now != text:
+                return now
+            slot.unlink(missing_ok=True)
             return None
     return text
 

@@ -6,6 +6,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,9 @@ import pytest
 from conftest import macos_only, path_without
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "wt-ship"
+sys.path.insert(0, str(SCRIPT.parent.parent / "lib"))
+import fifo
+import procinfo
 
 
 def git(cwd, *args):
@@ -562,7 +566,9 @@ def moving_check(main, moves):
         "agent-pre-commit",
         f'echo x >> "{ran}"; [ "$(wc -l < "{ran}")" -gt {moves} ] && exit 0; '
         "unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX; "
-        f'cd "{main}" && echo z >> c.py && git add c.py && git commit -qm "Race $(wc -l < "{ran}")"',
+        # tr: BSD wc pads its count with spaces.
+        f'cd "{main}" && echo z >> c.py && git add c.py'
+        f' && git commit -qm "Race $(wc -l < "{ran}" | tr -d " ")"',
     )
     return ran
 
@@ -906,8 +912,8 @@ def test_local_folds_fixups_into_the_commits_they_fix(setup):
 
 
 def start_time(pid):
-    """A process's start time, field 22 of /proc/PID/stat, after the command name."""
-    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    """A process's start time, as wt-ship stamps it in a flag (lib/fifo.py)."""
+    return fifo.started(pid)
 
 
 def holder_flag(proc, host=None):
@@ -1972,11 +1978,8 @@ def test_a_landing_that_adds_the_check_kept_in_the_tree_lands(setup):
 
 def alive(pid):
     """Whether a process runs under `pid`, a zombie counting as ended."""
-    stat = Path(f"/proc/{pid}/stat")
-    try:
-        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except (FileNotFoundError, IndexError):
-        return False
+    status = procinfo.status(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def test_an_inherited_commit_mark_doesnt_spare_a_landing_the_full_check(setup):
@@ -2672,9 +2675,7 @@ def test_a_slow_lookup_is_stopped_with_its_children_within_one_deadline(
     assert "Couldn't check #2's task-list items: no answer within 1 s" in done.stdout
     assert (fakes / "calls.log").read_text() == "unticked 1\n"  # #2 had no time left
     child = int(pid_file.read_text())
-    wait_until(
-        lambda: not Path(f"/proc/{child}").exists(), "the lookup's child to end", 5
-    )
+    wait_until(lambda: not alive(child), "the lookup's child to end", 5)
 
 
 def test_a_push_lists_unticked_items_too(setup, tmp_path):
@@ -2912,14 +2913,16 @@ def test_a_landings_wait_for_its_heavy_job_goes_on_the_timings_record(
     waits at least that long, with no sleep in the test."""
     monkeypatch.setenv("HEAVY_QUIET_SECONDS", "0.5")
     _, main, wt, _ = setup
-    alive, lane = hold_the_lane(holder)
+    alive, _ = hold_the_lane(holder)
     queue_asking_check(main, main.parent / "slots")
     tip = commit(wt, "a.py", "x = 1\n", "Add a")
 
     shipping = background(wt, "--local")
+    # Its first look, which the holder's end mustn't come before, or it arrives to a
+    # free lane and starts at the first quiet sample: on macOS a look takes a ps.
     wait_until(
-        lambda: any(p.name[:1].isdigit() for p in lane.iterdir()),
-        "the landing to queue",
+        lambda: "waiting for the normal lane" in shipping.out() + shipping.err(),
+        "the landing to wait in the lane",
     )
     alive.kill()
     alive.wait()

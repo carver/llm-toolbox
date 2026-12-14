@@ -8,8 +8,8 @@ import json
 import math
 import os
 import re
+import select
 import shlex
-import shutil
 import signal
 import socket
 import subprocess
@@ -152,6 +152,12 @@ def heavy(env, *args, cwd=None, script=SCRIPT, **extra):
         check=False,
         cwd=cwd or Path(env["HEAVY_DIR"]).parent,
     )
+
+
+def alive(pid):
+    """Whether pid runs: a zombie, ended but not yet reaped, doesn't."""
+    status = procinfo.status(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def wait_until(condition, what, seconds=20):
@@ -334,7 +340,7 @@ def test_stopping_a_running_job_stops_its_command_and_frees_the_slot(box, backgr
     status, _, _ = finish(job)
 
     assert status == 128 + signal.SIGTERM
-    wait_until(lambda: not Path(f"/proc/{child}").exists(), "the command to stop")
+    wait_until(lambda: not alive(child), "the command to stop")
     assert not held(tmp_path)
 
 
@@ -414,8 +420,10 @@ def test_the_pr_hint_comes_with_the_third_job_not_the_second(box, background):
     wait_until(started.exists, "a to start")
     second = background("--", "true", session="s-second")
     wait_until(lambda: len(entries(tmp_path)) == 1, "the second to queue")
-    third = background("--", "true", session="s-third")
-    wait_until(lambda: len(entries(tmp_path)) == 2, "the third to queue")
+    log = tmp_path / "third.err"
+    third = background("--", "true", session="s-third", stderr=log)
+    # Its first look, which a's end mustn't come before: on macOS a look takes a ps.
+    wait_until(has_text(log, "waiting"), "the third to wait")
     release.touch()
 
     results = {
@@ -424,8 +432,8 @@ def test_the_pr_hint_comes_with_the_third_job_not_the_second(box, background):
     }
     assert all(status == 0 for status, _, _ in results.values()), results
     assert "PR" not in results["second"][2]
-    hint = [ln for ln in results["third"][2].splitlines() if "PR" in ln]
-    assert len(hint) == 1 and "never main" in hint[0], results["third"][2]
+    hint = [ln for ln in log.read_text().splitlines() if "PR" in ln]
+    assert len(hint) == 1 and "never main" in hint[0], log.read_text()
 
 
 def test_a_head_stalled_on_busy_cores_hints_at_a_pr_once(box, background):
@@ -694,48 +702,64 @@ def test_a_job_that_waited_still_needs_the_quiet_window(box, background):
 def test_a_command_that_reads_the_terminal_isnt_stopped(box):
     # In its own process group, CMD needs the terminal handed over, or a read stops
     # it (SIGTTIN) while it holds the slot.
-    if shutil.which("script") is None:
-        pytest.skip("needs script(1) for a terminal")
-    if os.environ.get("OWN_PIDS") and not script_feeds_its_command():
-        pytest.skip(
-            "inside own-pids here, script(1) doesn't hand its input to the command"
-            " (sudo's use_pty), so no test can read from a terminal"
-        )
     tmp_path, _, env = box
     out = tmp_path / "got"
-    command = f"{SCRIPT} -- sh -c 'read line; echo \"$line\" > {out}'"
+    command = [str(SCRIPT), "--", "sh", "-c", f"read line; echo \"$line\" > '{out}'"]
 
-    done = subprocess.run(
-        ["script", "-qec", command, "/dev/null"],
-        input="hello\n",
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    status, said = in_a_terminal(command, "hello\n", env=env, cwd=tmp_path)
 
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert status == 0, said
     assert out.read_text() == "hello\n"
 
 
-def script_feeds_its_command():
-    """Whether script(1) hands its input to the command it runs. Inside own-pids, on a
-    machine whose sudo has `Defaults use_pty`, the command reads an empty line. A
-    probe past 30 s counts as no."""
+# A new session's leader takes its stdin, a terminal, for its controlling terminal,
+# then runs argv[1:].
+TAKE_THE_TERMINAL = (
+    "import fcntl, os, sys, termios\n"
+    "os.setsid()\n"
+    "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
+    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+)
+
+
+def in_a_terminal(command, typed, **popen):
+    """Run command with a new pseudo-terminal for its controlling terminal, stdin,
+    stdout and stderr, with `typed` waiting there to be read: (its exit status, what
+    it wrote there). Not script(1): BSD's (macOS), and util-linux's inside own-pids
+    under sudo's use_pty, can end the input before the command reads it, which then
+    reads an empty line."""
+    main, side = os.openpty()
     try:
-        done = subprocess.run(
-            ["script", "-qec", "sh -c 'read line; echo \"got:$line\"'", "/dev/null"],
-            input="hello\n",
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
+        proc = subprocess.Popen(
+            [sys.executable, "-c", TAKE_THE_TERMINAL, *command],
+            stdin=side,
+            stdout=side,
+            stderr=side,
+            **popen,
         )
-    except subprocess.TimeoutExpired:
-        return False
-    return "got:hello" in done.stdout
+    finally:
+        os.close(side)
+    said = b""
+    try:
+        os.write(main, typed.encode())
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if select.select([main], [], [], 0.05)[0]:
+                try:
+                    chunk = os.read(main, 4096)
+                except OSError:  # Linux: every copy of the terminal's side closed
+                    break
+                if not chunk:  # macOS's end of the terminal
+                    break
+                said += chunk
+            elif proc.poll() is not None:
+                break
+        return proc.wait(timeout=5), said.decode(errors="replace")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(main)
 
 
 def test_a_second_signal_while_stopping_still_ends_the_command(box, background):
@@ -755,7 +779,7 @@ def test_a_second_signal_while_stopping_still_ends_the_command(box, background):
         job.send_signal(signal.SIGTERM)
         time.sleep(0.1)  # inside the grace period, where a second signal used to escape
         job.send_signal(signal.SIGINT)
-        wait_until(lambda: not Path(f"/proc/{child}").exists(), "the command to end")
+        wait_until(lambda: not alive(child), "the command to end")
     finally:
         # Should heavy fail to end it, the command would outlive the test, holding
         # its pipes and hanging the run.
@@ -2239,15 +2263,6 @@ def test_help_names_few_seconds_and_not_the_old_quick(box):
     assert "--few-seconds" in done.stdout and "--quick" not in done.stdout
 
 
-def alive(pid):
-    """Whether pid runs: a zombie, ended but not yet reaped, doesn't."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[0] != "Z"
-
-
 @pytest.mark.parametrize("ignores_term", [False, True], ids=["term", "kill"])
 def test_a_few_seconds_job_past_its_limit_is_stopped_with_its_group(
     box, memory, ignores_term
@@ -2922,6 +2937,35 @@ def test_a_record_says_when_the_job_joined_started_and_ended(box, background):
     assert two["joined"] < one["at_end"], (one, two)
     assert (two["session"], two["pid"], two["exit"]) == ("s-waiter", b.pid, 0)
     assert two["how"] == "slot" and two["lane"] == "normal", two
+
+
+# A waiter's ps calls a second, behind a live holder, at heavy's own poll: each `ps -p`
+# costs about 4 ms of CPU on GitHub's macOS runner. It made 0.8 to 1.0 a second there,
+# one for the holder each poll, and 3 before it read its own start just once.
+PS_PER_SECOND = 2
+
+
+@macos_only("a status there is a ps, which the test counts")
+def test_a_waiter_behind_a_live_holder_spends_little_on_ps(box, background, ps_calls):
+    tmp_path, _, _ = box
+    command, started, release = blocker(tmp_path, "a")
+    holder = background("--", *command)
+    wait_until(started.exists, "the holder to start")
+    waiter = background(
+        "--", "true", session="s-waiter", PATH=os.environ["PATH"], HEAVY_POLL="1"
+    )
+    wait_until(lambda: entries(tmp_path), "the waiter to queue")
+    ps_calls.write_text("")
+    begun = time.monotonic()
+    time.sleep(5)  # fixed sleep: the rate is counted over a span of heavy's polls
+    calls = ps_calls.read_text().splitlines()
+    rate = len(calls) / (time.monotonic() - begun)
+    release.touch()
+    for proc in (holder, waiter):
+        finish(proc)
+
+    print(f"ps calls a second: {rate:.1f}, by arguments: {sorted(set(calls))}")
+    assert rate <= PS_PER_SECOND, calls
 
 
 def test_a_running_job_shows_in_history_as_running(box, background):

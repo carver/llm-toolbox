@@ -20,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "lib"))
 import cores
+import procinfo
 
 SCRIPT = ROOT / "bin" / "heavy-bench"
 FIELDS = [
@@ -247,18 +248,18 @@ def test_a_stop_during_the_quiet_wait_sums_up_and_leaves_no_heavy_waits(bench):
         text=True,
     )
     until_busy_reading(proc)
-    children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
+    listed = procinfo.processes()
     (waits,) = [
         pid
-        for pid in children
-        if b"waits" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        for pid in procinfo.children(proc.pid)
+        if "waits" in listed[pid].cmdline.split()
     ]
     proc.send_signal(signal.SIGTERM)
     out, _ = proc.communicate(timeout=30)
 
     assert proc.returncode == 128 + signal.SIGTERM
     assert "results:" in out
-    assert not Path(f"/proc/{waits}").exists()
+    assert not procinfo.exists(waits)
 
 
 def test_a_failed_run_outranks_a_stop_for_outside_load(bench):

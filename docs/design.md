@@ -304,7 +304,13 @@ time, now go through `lib/procinfo.py`.
 - Linux is unchanged: the start is stat's clock ticks, so holder lines written by the
   old code and the new compare equal while both read the same queue folders. The
   one difference: a read that fails with ESRCH, the process gone mid-read, is now
-  "no such process", as procinfo has it, where fifo called it unreadable.
+  "no such process", as procinfo has it, where fifo called it unreadable. Two others
+  were found in review and put back: procinfo read `/proc/uptime` in the same `try`
+  as the stat, so its failure read as "no such process" (only the stat read decides
+  now); and fifo turned a holder's `pid=` into a number, so a corrupt line (`abc`,
+  `012`, Arabic-Indic digits) raised or named another process, where the old path
+  `/proc/<pid>/stat` named none: a pid not written as plain decimal digits is no
+  such process again.
 - On macOS the start is lstart, `ps`'s start to the second, five words. The holder
   line is fields split on spaces, so procinfo gives it as epoch seconds, one word.
   `ps` prints lstart in the caller's time zone (on the runner the same process read
@@ -317,13 +323,25 @@ time, now go through `lib/procinfo.py`.
 - Fail closed: a status that can't be read (procinfo's Unknown, a hidden /proc) is
   `""`, and a holder whose process can't be read is never gone. Calling a live
   holder gone lets two jobs into one lane or two landings into one main tree;
-  calling a dead one alive only waits.
+  calling a dead one alive only waits. So `ps` says "no such process" only by exiting
+  1 with nothing on either stream (procinfo, below); Apple's ps exits 0 printing
+  nothing after `Failure calling sysctl` (adv_cmds ps.c), which read as gone until
+  review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
+  asks inside its lock, so a hung one would stall every session's queue.
+- A process that can't read its own start writes no holder line: one with an
+  empty start reads as gone to every other process. `own_start` reads again once,
+  then raises Unknown; heavy says so in one line and exits 125, wt-ship in one line
+  and exits 1, and the commit checks (agent-commit-gate, commitcheck) run without
+  the queue, as for any queue error. The lock's holder record, a diagnostic, is
+  skipped. Linux reads its own `/proc/PID/stat`, which doesn't fail.
 - Cost: each look is a `ps -p`, about 6 ms (4 ms of CPU) on the runner. A heavy
   waiter behind a live holder, at its one-second poll, ran 3.0 to 3.1 a second: half
   for the holder, half for its own start, which each take of the queue's lock
   records, inside the lock. A process's own start can't change, so it is read once
   (`own_start`), which left 0.8 to 1.0 a second, the holder's, about 0.4% of a
-  core. procmatch's wait (getpgid on most polls, a full status once a second)
+  core. The read is kept as one (pid, start) pair, cleared in a forked child: a
+  pid -> start map inherited across forks would give a grandchild that got an
+  ended ancestor's pid that ancestor's start. A job's start record reuses it too. procmatch's wait (getpgid on most polls, a full status once a second)
   wasn't needed: the brief's line for it was a tenth of a core. A macOS test
   counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
 - A slot whose holder reads as ended is cleared only while it still holds the text
@@ -2308,6 +2326,11 @@ processes there, and its parsers against text the runner printed.
   once a second. macOS's getpgid fails for a zombie, so there the wait ends at a
   zombie without a `ps`. A state that can't be read (a `ps` that failed) counts as
   running while the pid exists: only "no such process" or a zombie ends a wait.
+- `ps -p` with no such process exits 1 with nothing on either stream (on the
+  runner, `ps -p 99998`), and that alone is "no such process". Any other exit, an
+  exit 0 with nothing on stdout (Apple's ps returns 0 after `Failure calling
+  sysctl`), or a `ps` past `PS_SECONDS` (5 s, about a thousand times a status's
+  6 ms) raises Unknown.
 - The caller's ancestors come from the same listing as the processes matched, and
   a link missing from it raises: safekill, safeps and waitone then act on nothing
   and exit 5. Linux ends the walk at a failed read, as it always has. On the

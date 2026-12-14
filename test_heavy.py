@@ -486,6 +486,122 @@ def test_busy_counts_the_named_cores_from_two_snapshots():
     assert cores.busy(before, after, [0, 1]) == pytest.approx(40 / 150)
 
 
+def test_the_systems_counters_name_every_core_and_never_go_down():
+    """The source heavy reads with no stand-in: /proc/stat on Linux, Mach's ticks on
+    macOS."""
+    before = cores.counters(cores.snapshot())
+    time.sleep(0.05)
+    after = cores.counters(cores.snapshot())
+
+    assert sorted(before) == list(range(os.cpu_count())), before
+    assert sorted(after) == sorted(before)
+    for core, ticks in after.items():
+        assert ticks.busy >= before[core].busy, (core, before[core], ticks)
+        assert ticks.total >= before[core].total, (core, before[core], ticks)
+
+
+def test_the_systems_counters_tick_at_clk_tck():
+    """Every core's counters gain SC_CLK_TCK ticks a second, whatever runs: so a busy
+    time in seconds means what it says."""
+    tick = os.sysconf("SC_CLK_TCK")
+    began, before = time.monotonic(), cores.counters(cores.snapshot())
+    # fixed sleep: the ticks are of wall time, so only time passing can make them.
+    time.sleep(0.5)
+    after, ended = cores.counters(cores.snapshot()), time.monotonic()
+
+    total = sum(after[c].total - before[c].total for c in before) / len(before)
+    assert total == pytest.approx((ended - began) * tick, rel=0.25)
+
+
+def machine_busy_while(action):
+    """The machine's busy share, every core's, over action's run, from the system's
+    counters."""
+    before = cores.snapshot()
+    action()
+    after = cores.snapshot()
+    return cores.busy(before, after, list(cores.counters(after)))
+
+
+def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
+    """Over a second this process sleeps, and then a second a child spins one core:
+    the spin reads at least half a core's share busier, and the sleep under all busy.
+    A source with its states out of order fails one or the other: one that files idle
+    ticks as busy reads both seconds all busy, and one that swaps idle and user reads
+    the spin as idle time. Other work on a noisy runner moves both readings, so it
+    gets five tries for the spin to show."""
+    spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
+    margin = 0.5 / len(cores.counters(cores.snapshot()))
+    seen = []
+    for _ in range(5):
+        # fixed sleep: the idle baseline is a second of this process doing nothing.
+        idle = machine_busy_while(lambda: time.sleep(1))
+        spinning = machine_busy_while(
+            lambda: subprocess.run([sys.executable, "-c", spin], check=True)
+        )
+        seen.append((round(idle, 3), round(spinning, 3)))
+        if spinning - idle >= margin:
+            break
+
+    assert spinning - idle >= margin, (margin, seen)
+    assert min(idle for idle, _ in seen) < 0.99, seen
+
+
+def carried(*reads):
+    """A Carried over reads, each (seconds since the first, every core's ticks), and
+    each of its snapshots as counters."""
+    clock = iter(when for when, _ in reads)
+    ticks = iter(read for _, read in reads)
+    source = cores.Carried(lambda: next(ticks), clock=lambda: next(clock))
+    return [cores.counters(source.text()) for _ in reads]
+
+
+def test_a_32_bit_counter_that_wraps_reads_as_the_ticks_that_passed():
+    """Mach's counters are 32-bit: two reads across a wrap differ by the ticks
+    between them."""
+    first, second = carried(
+        (0, [(2**32 - 10, 5, 100, 0)]),
+        (1, [(20, 5, 150, 0)]),  # user wrapped: 30 more ticks
+    )
+
+    assert (second[0].busy - first[0].busy, second[0].total - first[0].total) == (
+        30,
+        80,
+    )
+
+
+@pytest.mark.parametrize(
+    "back", [2, 2**31 + 5], ids=["a little", "past half the range"]
+)
+def test_a_counter_that_steps_back_reads_as_no_time_passed(back):
+    """Read modulo 2**32, a step back is a gain of nearly 2**32 ticks, or of up to
+    2**31 for one past half the range: more than a second's wall time holds on any
+    core, so the sample reads as no time passed, not as millions of CPU-seconds."""
+    first, second, third = carried(
+        (0, [(2**31 + 100, 5, 100, 0)]),
+        (1, [(2**31 + 100 - back, 5, 160, 0)]),
+        (2, [(2**31 + 130 - back, 5, 230, 0)]),  # and then 30 busy, 70 idle
+    )
+
+    assert (second[0].busy - first[0].busy, second[0].total - first[0].total) == (0, 0)
+    assert (third[0].busy - second[0].busy, third[0].total - second[0].total) == (
+        30,
+        100,
+    )
+
+
+def test_a_core_count_change_after_a_wrap_never_takes_ticks_back():
+    """The cores a sample names change (one comes or goes): the counts carried past
+    a wrap stay, so no core's ticks go down, which would read as a negative busy
+    time; that read is no time passed."""
+    _, second, third = carried(
+        (0, [(2**32 - 10, 5, 100, 0)]),
+        (1, [(20, 5, 150, 0)]),  # user wrapped
+        (2, [(25, 5, 160, 0), (0, 0, 50, 0)]),  # and a second core appears
+    )
+
+    assert (third[0].busy - second[0].busy, third[0].total - second[0].total) == (0, 0)
+
+
 def test_without_prctl_die_with_parent_does_nothing(monkeypatch):
     # macOS's libc has no prctl, so no parent-death signal to ask for.
     monkeypatch.setattr(heavyqueue.ctypes, "CDLL", lambda *_a, **_k: object())

@@ -230,7 +230,7 @@ def busy_now(cpus):
     if fake:
         time.sleep(poll)
         return float(Path(fake).read_text())
-    window = cores.sample("/proc/stat", poll)  # which machinespeed may reuse
+    window = cores.sample(None, poll)  # which machinespeed may reuse
     return cores.busy(window.before, window.after, cpus)
 
 
@@ -239,8 +239,9 @@ ALONE_OUTSIDE = 0.5  # cores of outside work, on average, past which a timing ma
 
 def busy_seconds(cpus):
     """(busy, steal): the seconds cpus have spent busy since boot, and the host's
-    steal among them, from /proc/stat (or the HEAVY_STAT file, the tests' stand-in)."""
-    text = cores.snapshot(os.environ.get("HEAVY_STAT") or "/proc/stat")
+    steal among them, from the system's counters (lib/cores.py's snapshot) or the
+    HEAVY_STAT file, the tests' stand-in."""
+    text = cores.snapshot(os.environ.get("HEAVY_STAT") or None)
     found = [ticks for cpu, ticks in cores.counters(text).items() if cpu in cpus]
     tick = os.sysconf("SC_CLK_TCK")
     return sum(t.busy for t in found) / tick, sum(t.steal for t in found) / tick

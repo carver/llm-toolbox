@@ -3740,6 +3740,38 @@ def test_until_quiet_holds_for_a_high_load_average_unless_load_allows_it(box):
     assert "load 4.40 (under 5)" in allowed.stdout, allowed.stdout
 
 
+def test_until_quiet_reads_the_systems_load_average_with_no_stand_in(box):
+    """/proc/loadavg on Linux, getloadavg(3) on macOS, which has no such file."""
+    _, _, env = box
+    env.pop("HEAVY_LOADAVG", None)
+
+    done = heavy(env, "waits", "--until-quiet", "--max-wait", "0", "--load", "1e9")
+    load = os.getloadavg()[0]
+
+    assert done.returncode == 0, done.stderr
+    shown = float(re.search(r"load (\S+) ", done.stdout)[1])
+    assert shown == pytest.approx(load, rel=0.5, abs=1), done.stdout
+
+
+@macos_only("Mach's page counts, which vm_stat prints too")
+def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(monkeypatch):
+    """Free, inactive, speculative and purgeable pages, times vm_stat's page size: what
+    the system can hand a new job without swapping."""
+    monkeypatch.delenv("HEAVY_MEMINFO", raising=False)
+
+    found = heavyqueue.free_memory()
+    text = subprocess.run(
+        ["vm_stat"], capture_output=True, text=True, check=True
+    ).stdout
+
+    page = int(re.search(r"page size of (\d+) bytes", text)[1])
+    counts = re.findall(r"^Pages (\w+):\s+(\d+)\.$", text, re.MULTILINE)
+    pages = {name: int(count) for name, count in counts}
+    names = ("free", "inactive", "speculative", "purgeable")
+    expected = sum(pages[name] for name in names) * page
+    assert found == pytest.approx(expected, rel=0.05), (found, text)
+
+
 def test_until_quiet_counts_a_few_seconds_job_running_outside_the_queue(box):
     tmp_path, _, _ = box
     folder = tmp_path / "heavy"

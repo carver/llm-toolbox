@@ -1,6 +1,7 @@
 """Mach's host calls, through ctypes on libSystem: what macOS gives in place of
-/proc/stat. Only macOS has them; libSystem is loaded at the first call, so importing
-this module elsewhere costs nothing. A call the kernel refuses raises OSError.
+/proc/stat and /proc/meminfo. Only macOS has them; libSystem is loaded at the first
+call, so importing this module elsewhere costs nothing. A call the kernel refuses
+raises OSError.
 
 On GitHub's macOS runner (Apple M1, virtual, 3 cores), cpu_ticks' counters gained
 100 ticks a core a second (SC_CLK_TCK), and their user, system and idle shares over a
@@ -12,6 +13,11 @@ import functools
 PORT = ctypes.c_uint  # mach_port_t, natural_t and mach_msg_type_number_t alike
 PROCESSOR_CPU_LOAD_INFO = 2  # mach/processor_info.h
 CPU_STATES = 4  # user, system, idle, nice: CPU_STATE_USER 0 to CPU_STATE_NICE 3
+HOST_VM_INFO64 = 4  # mach/host_info.h
+# HOST_VM_INFO64_COUNT, vm_statistics64's size in 32-bit words, and the words of the
+# counts free_bytes adds: free_count, inactive_count and purgeable_count.
+VM_INFO64_WORDS = 38
+FREE, INACTIVE, PURGEABLE = 0, 2, 22
 
 
 @functools.cache
@@ -29,6 +35,15 @@ def _host():
     ]
     lib.vm_deallocate.restype = ctypes.c_int
     lib.vm_deallocate.argtypes = [PORT, ctypes.c_size_t, ctypes.c_size_t]
+    lib.host_statistics64.restype = ctypes.c_int
+    lib.host_statistics64.argtypes = [
+        PORT,
+        ctypes.c_int,  # host_flavor_t
+        ctypes.POINTER(PORT),  # host_info64_t
+        ctypes.POINTER(PORT),  # its length in words, in and out
+    ]
+    lib.host_page_size.restype = ctypes.c_int
+    lib.host_page_size.argtypes = [PORT, ctypes.POINTER(ctypes.c_size_t)]
     # mach_task_self() is a macro for this variable.
     return lib, lib.mach_host_self(), PORT.in_dll(lib, "mach_task_self_").value
 
@@ -57,3 +72,20 @@ def cpu_ticks():
     finally:
         address = ctypes.cast(info, ctypes.c_void_p).value
         lib.vm_deallocate(task, address, words.value * ctypes.sizeof(PORT))
+
+
+def free_bytes():
+    """The memory a new process can have without paging anything out, in bytes:
+    free, inactive and purgeable pages (host_statistics64; the kernel's free count
+    holds the speculative pages vm_stat lists apart), times the kernel's page size
+    (host_page_size), which vm_stat prints too."""
+    lib, host, _ = _host()
+    stats, words = (PORT * VM_INFO64_WORDS)(), PORT(VM_INFO64_WORDS)
+    status = lib.host_statistics64(host, HOST_VM_INFO64, stats, ctypes.byref(words))
+    if status != 0:
+        raise OSError(f"host_statistics64 failed (kern_return_t {status})")
+    page = ctypes.c_size_t()
+    status = lib.host_page_size(host, ctypes.byref(page))
+    if status != 0:
+        raise OSError(f"host_page_size failed (kern_return_t {status})")
+    return (stats[FREE] + stats[INACTIVE] + stats[PURGEABLE]) * page.value

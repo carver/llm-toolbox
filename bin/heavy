@@ -419,11 +419,16 @@ HELD = 3  # `heavy waits --until-open` or `--until-quiet` reached --max-wait
 QUIET_LOAD = 2.0  # `heavy waits --until-quiet`'s default 1-minute load average limit
 
 
+LOADAVG = Path("/proc/loadavg")
+
+
 def load_average():
     """The 1-minute load average, from /proc/loadavg (or the HEAVY_LOADAVG file, the
-    tests' stand-in)."""
-    path = os.environ.get("HEAVY_LOADAVG") or "/proc/loadavg"
-    return float(Path(path).read_text().split()[0])
+    tests' stand-in), or getloadavg(3) where there is no such file, as on macOS."""
+    path = Path(os.environ.get("HEAVY_LOADAVG") or LOADAVG)
+    if path == LOADAVG and not path.exists():
+        return os.getloadavg()[0]
+    return float(path.read_text().split()[0])
 
 
 def quiet_reading(load_under):

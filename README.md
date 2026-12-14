@@ -1426,10 +1426,11 @@ There is no speed probe, so no `--alone` line names the machine's speed.
 
 heavy's queue and wt-ship's landing flag tell a holder that ended from a live one
 by its PID and start time, which on macOS come from `ps` (`lib/procinfo.py`): one
-`ps -p` a look, about one a second for a heavy waiter at its one-second poll. `ps` tells a start to the second, so a holder that ended and whose PID a new
-process took within that second reads as alive until the new one ends. A holder
-whose process can't be read counts as alive. heavy's record takes the boot time
-from `sysctl kern.boottime`.
+`ps -p` a look, about one a second for a heavy waiter at its one-second poll. `ps`
+tells a start to the second, so a holder that ended and whose PID a new process took
+within that second reads as alive until the new one ends. A holder whose process
+can't be read counts as alive. heavy's record takes the boot time from `sysctl
+kern.boottime`.
 
 There is no macOS here. To see a change fail or pass there, push it as a topic
 branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,

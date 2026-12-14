@@ -107,8 +107,8 @@ Claude Code gets the driver's access token as CLAUDE_CODE_OAUTH_TOKEN, so no cop
 the refresh token leaves the driver's home; the run warns when it expires within 2
 hours. On macOS, which keeps Claude Code's login in the Keychain rather than
 ~/.claude/.credentials.json, --harness claude can't run yet. Codex gets a CODEX_HOME
-in the home holding the driver's auth.json without its
-refresh token, and a config of only model and model_reasoning_effort.
+in the home holding the driver's auth.json without its refresh token, and a config
+of only model and model_reasoning_effort.
 
 `digest` prints a run's transcripts compactly, in the order the sessions ran: each
 human turn (an answer typed into Claude Code's question dialog as "HUMAN (in the

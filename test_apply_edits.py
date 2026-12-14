@@ -1105,7 +1105,8 @@ def git(repo: Path, *args: str, stdin: str | None = None) -> str:
 @pytest.fixture(scope="module")
 def committed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A repo whose one commit holds src/a.py and notes.md, made once: each test copies
-    it."""
+    it. No auto maintenance, whose detached `git maintenance run` makes and removes
+    .git/objects/maintenance.lock while a test's copytree copies."""
     repo = sources(tmp_path_factory.mktemp("committed"))
     git(repo, "init", "-q")
     git(repo, "add", ".")
@@ -1115,6 +1116,8 @@ def committed(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "user.name=t",
         "-c",
         "user.email=t@example.com",
+        "-c",
+        "maintenance.auto=false",
         "commit",
         "-qm",
         "a",

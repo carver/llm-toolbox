@@ -143,7 +143,7 @@ def started(queue, fields):
         line = {"v": VERSION, "id": ident, "at_start": now, "pid": pid}
         line |= {
             "session": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
-            "proc_start": fifo.started(str(pid)),
+            "proc_start": fifo.own_start(),
             "host": socket.gethostname(),
             "parents": parents(pid),
         }

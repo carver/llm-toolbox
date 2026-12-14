@@ -2828,6 +2828,21 @@ def without_proc(tmp_path, monkeypatch):
     heavyjobs.boot_time.cache_clear()
 
 
+def test_a_jobs_start_record_names_its_process_by_the_start_its_holder_read(
+    tmp_path, monkeypatch
+):
+    """The holder line read it already; on macOS each read is a ps."""
+    own = fifo.own_start()
+    asked = []
+    monkeypatch.setattr(procinfo, "status", lambda pid: asked.append(pid))
+
+    heavyjobs.started(tmp_path, {})
+
+    (line,) = heavyjobs.jobs(tmp_path)
+    assert line["proc_start"] == own
+    assert os.getpid() not in asked
+
+
 def test_without_proc_the_boot_time_comes_from_sysctl(without_proc):
     assert heavyjobs.boot_time() == BOOTED
 

@@ -18,9 +18,12 @@ trap 'rm -rf "$tree"' EXIT
 # environment; pipefail-lint skips what isn't a shell script (bin/pipefail-lint -h).
 lint="$(cd "$(dirname "$0")/.." && pwd)/bin/pipefail-lint"
 # grep -l --null and xargs -0r, not grep -Z or sed -z, which macOS's BSD tools read otherwise.
+# Staged symlinks are removed first: grep would follow one to a file outside the commit, or
+# to a staged file it reads anyway, and -s keeps it quiet about the names it then misses.
 mkdir "$tree/lint"
 git diff --cached --name-only --diff-filter=ACMR -z >"$tree/names"
 git checkout-index -z --stdin --prefix="$tree/lint/" <"$tree/names"
+find "$tree/lint" -type l -exec rm -f {} +
 if ! (cd "$tree/lint" && xargs -0r grep -ls --null pipefail -- <"$tree/names" | xargs -0r "$lint"); then
   echo "COMMIT REFUSED: pipefail-lint failed on the staged shell scripts (above)" >&2
   exit 1

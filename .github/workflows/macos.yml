@@ -36,6 +36,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       # path-refs searches with rg; drive-agent's tests run tmux.
       - run: brew install ripgrep tmux
+      # web-shot's tests drive a real Chromium; at the version web-shot pins, its
+      # install took 13 s when measured.
+      - run: uv run -q --no-project --with playwright==1.64.1 playwright install chromium
       - name: Platform
         run: |
           uname -a

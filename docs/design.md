@@ -385,10 +385,11 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   they read 50.9% user, 31.9% system, 17.2% idle, where top's second sample said
   53.59%, 30.53% and 15.86%. Each core gained 106 or 107 ticks across a one-second
   sleep and the calls around it, so the tick is 1/100 s, `SC_CLK_TCK`, which
-  `busy_seconds` divides by. A call took 22 microseconds, a snapshot 26, so a sample
-  (two snapshots a poll apart) costs about 50 microseconds. The same probe found the
-  runner 77 to 82% busy with nothing of ours running; a real `heavy -- true` there
-  waited about three minutes for a one-second sample under half busy.
+  `busy_seconds` divides by. Over three runs a call took 22 to 57 microseconds and a
+  snapshot 26 to 45, so a sample (two snapshots a poll apart) costs under 0.1 ms. The
+  same runs found the runner 32 to 86% busy at heavy's samples with nothing of ours
+  running; a real `heavy -- true` there waited 3 to 4 minutes for a one-second sample
+  under half busy.
 - The counters are 32-bit, so they wrap: at 100 ticks a second after 497 days of one
   state on one core. A wrap between two reads makes that counter's difference
   negative, a share far past 100% or below 0. `cores.Carried` keeps each counter's

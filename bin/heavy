@@ -34,7 +34,10 @@ foreground, pinned to those cores (CARGO_BUILD_JOBS set to match; macOS can't pi
 there CARGO_BUILD_JOBS alone keeps a build to their count, as `heavy status` says), with
 this call's environment, folder, terminal and output, and heavy exits with its status.
 Where jobs aren't pinned, as on macOS, a job runs on any core, so every share and busy
-time heavy reads for a lane's cores is the whole machine's instead.
+time heavy reads for a lane's cores is the whole machine's instead: heavy waits for the
+whole machine to fall under each bar (half busy to start, 25% for --few-seconds, 30% to
+share), a job in one lane holds back a job in the other, and a small or busy Mac can
+wait minutes.
 Commit checks join the queue on their own, through agent-commit-gate. wt-ship takes one
 job for a landing's check when it needs the queue, and while it holds a main tree's
 claim, the job joins at the queue's front, ahead of every waiter that didn't (first come
@@ -76,6 +79,7 @@ either:
     holder's (its usual or its last 10 seconds, whichever is more) come to at most
     three quarters of the holder's cores; or
   - the holder's cores have averaged under 30% busy for 90 seconds.
+Where jobs aren't pinned, the machine's cores stand in for the holder's in both.
 The sharer runs on the holder's cores, first in line for the OOM killer, with
 CARGO_BUILD_JOBS at the cores the holder leaves of that three quarters. It stays
 niced to the end, since only root can undo a nice. A job run with --alone never

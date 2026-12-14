@@ -203,9 +203,9 @@ class _ProcBackend:
     def status(self, pid: int) -> Status | None:
         try:
             stat = (PROC / str(pid) / "stat").read_bytes()
-            uptime = (PROC / "uptime").read_bytes()
         except (FileNotFoundError, ProcessLookupError):
             return None
+        uptime = (PROC / "uptime").read_bytes()  # its failure isn't the process's end
         fields = stat[stat.rindex(b")") + 2 :].split()
         start = fields[19]  # stat field 22, starttime, in clock ticks since boot
         tick = os.sysconf("SC_CLK_TCK")

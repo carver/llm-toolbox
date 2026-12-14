@@ -206,6 +206,21 @@ def test_it_runs_the_command_with_its_output_and_status(box):
     assert done.stderr == "err\n"
 
 
+def test_a_heavy_that_cant_read_its_own_start_says_so_in_one_line(
+    box, unreadable_processes
+):
+    """Its queue entry would name it with no start, which every other heavy reads as
+    gone."""
+    tmp_path, _, env = box
+
+    done = heavy(env, "--", "true", **unreadable_processes)
+
+    assert done.returncode == 125, done
+    assert done.stderr.startswith("heavy: ") and done.stderr.count("\n") == 1, done
+    assert "start time" in done.stderr
+    assert not entries(tmp_path) and not held(tmp_path)
+
+
 def test_a_command_that_doesnt_exist_exits_127(box):
     _, _, env = box
 

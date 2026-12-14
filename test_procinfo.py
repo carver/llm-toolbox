@@ -365,6 +365,22 @@ def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
 
 
+def test_procs_status_says_gone_only_when_the_stat_read_does(
+    tmp_path, monkeypatch
+) -> None:
+    """A /proc that has the process's stat but fails on the clock read: the process
+    exists, so the failure is an error, never "no such process"."""
+    (tmp_path / "4242").mkdir()
+    (tmp_path / "4242" / "stat").write_text(
+        "4242 (sleep) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 555 0 0\n"
+    )
+    monkeypatch.setattr(procinfo, "PROC", tmp_path)
+
+    with pytest.raises(OSError):
+        procinfo._ProcBackend().status(4242)
+    assert procinfo._ProcBackend().status(4243) is None
+
+
 def fake_ps(tmp_path, monkeypatch, body: str) -> None:
     """A `ps` first on PATH whose shell script is `body`."""
     tool_first_on_path(tmp_path / "fake-ps", monkeypatch, "ps", f"#!/bin/sh\n{body}\n")

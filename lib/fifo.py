@@ -43,9 +43,14 @@ FIRST_NAP, LAST_NAP = 0.001, 0.05  # seconds between tries for a held lock
 
 def status(pid):
     """Process pid's procinfo.Status, None when there is no such process, "" when it
-    can't be read (a /proc that hides other users', a ps that failed)."""
+    can't be read (a /proc that hides other users', a ps that failed). A pid not
+    written as plain decimal digits (`abc`, `012`, other scripts' digits) names no
+    process, as when fifo read /proc/PID/stat, which has no such folder."""
+    text = str(pid)
+    if not (text.isascii() and text.isdigit()) or text != str(int(text)):
+        return None
     try:
-        return procinfo.status(int(pid))
+        return procinfo.status(int(text))
     except OSError:
         return ""
 
@@ -67,19 +72,34 @@ def stopped(pid):
     return bool(now) and now.state == procinfo.STOPPED
 
 
-OWN_STARTS = {}  # pid -> its start, once read: own_start's
+# (pid, start) of this process, once own_start has read it. One pair, not a pid ->
+# start map, and cleared in a forked child: a child, or its child, may get the pid
+# of an ancestor that has since ended, and must not take that one's start for its own.
+OWN_START = (None, None)
 
 
-def own_start(pid):
-    """started(pid) for this process's own pid, read once: a start can't change, and
-    each take of the lock records its taker, which on macOS would cost a ps inside
-    the lock. One that can't be read is read again next time."""
-    if pid not in OWN_STARTS:
-        start = started(pid)
+def forget_own_start():
+    global OWN_START
+    OWN_START = (None, None)
+
+
+os.register_at_fork(after_in_child=forget_own_start)
+
+
+def own_start():
+    """started() of this process, read once: a start can't change, and each take of
+    the lock records its taker, which on macOS would cost a ps inside the lock. A
+    failed read is tried once more, then raises procinfo.Unknown: a holder line with
+    no start would read as gone to every other process. On Linux the read is of the
+    process's own /proc/PID/stat, which doesn't fail."""
+    global OWN_START
+    pid = str(os.getpid())
+    if OWN_START[0] != pid:
+        start = started(pid) or started(pid)
         if not start:
-            return start
-        OWN_STARTS[pid] = start
-    return OWN_STARTS[pid]
+            raise procinfo.Unknown(f"can't read the start time of its own PID {pid}")
+        OWN_START = (pid, start)
+    return OWN_START[1]
 
 
 class Holder(NamedTuple):
@@ -95,7 +115,7 @@ class Holder(NamedTuple):
     @classmethod
     def now(cls, session):
         pid = str(os.getpid())
-        return cls(session, stamp(), socket.gethostname(), pid, own_start(pid))
+        return cls(session, stamp(), socket.gethostname(), pid, own_start())
 
     @classmethod
     def mine(cls):

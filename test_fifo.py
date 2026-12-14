@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import linux_only
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "lib"))
 import fifo
@@ -368,6 +370,23 @@ def test_a_holder_whose_process_cant_be_read_is_never_gone(
     assert not fifo.stopped(sleeper.pid)
 
 
+def other_digits(number):
+    """number in Arabic-Indic digits, which str.isdigit takes and int reads."""
+    return str(number).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+
+
+def test_a_pid_not_written_as_plain_decimal_names_no_process(sleeper):
+    """What fifo read for such a holder line before procinfo: /proc has no folder by
+    that name, so no such process. A corrupt line must not read as another process,
+    nor raise in a waiter's look at its holder."""
+    start = fifo.started(sleeper.pid)
+
+    for pid in ("abc", other_digits(sleeper.pid), f"0{sleeper.pid}", "-1"):
+        assert fifo.started(pid) is None, pid
+        assert not fifo.stopped(pid), pid
+    assert holder_of(other_digits(sleeper.pid), start).gone()
+
+
 def test_taking_the_lock_again_reads_the_takers_own_start_once(tmp_path):
     """Its start can't change, and on macOS each read is a ps, run inside the lock."""
     script = (
@@ -418,6 +437,86 @@ def test_a_slot_taken_anew_during_the_check_keeps_its_new_holder(tmp_path):
 
     assert fifo.slot_text(slot, tmp_path, stale=handed_over_then_stale) == new
     assert slot.read_text() == new
+
+
+@pytest.fixture
+def own_start_unread(monkeypatch):
+    """No start of this process read yet, whatever an earlier test cached."""
+    monkeypatch.setattr(fifo, "OWN_START", (None, None))
+
+
+def failing_reads(monkeypatch, failures):
+    """Make procinfo.status fail `failures` times, then read for real; the list of
+    pids it was asked about."""
+    asked, real = [], procinfo.status
+
+    def status(pid):
+        asked.append(pid)
+        if len(asked) <= failures:
+            raise procinfo.Unknown("ps failed")
+        return real(pid)
+
+    monkeypatch.setattr(procinfo, "status", status)
+    return asked
+
+
+def test_a_holder_whose_own_start_failed_once_reads_it_again(
+    monkeypatch, own_start_unread
+):
+    asked = failing_reads(monkeypatch, 1)
+
+    mine = fifo.Holder.mine()
+
+    assert asked == [os.getpid(), os.getpid()]
+    assert mine.start and mine.start == procinfo.status(os.getpid()).start
+
+
+def test_a_process_that_cant_read_its_own_start_twice_writes_no_holder_line(
+    monkeypatch, own_start_unread
+):
+    """A line without a start reads as gone to every other process."""
+    failing_reads(monkeypatch, 2)
+
+    with pytest.raises(procinfo.Unknown):
+        fifo.Holder.mine()
+
+
+@linux_only("the clock-tick start is /proc's")
+def test_on_linux_a_holders_start_is_its_own_stat_field_22(own_start_unread):
+    """Linux reads its own /proc/PID/stat, which can't fail, and the line keeps the
+    clock ticks it held before macOS's start, so old and new entries compare equal."""
+    stat = Path(f"/proc/{os.getpid()}/stat").read_text()
+
+    assert fifo.Holder.mine().start == stat.rpartition(")")[2].split()[19]
+
+
+def test_a_forked_child_reads_its_own_start_not_its_parents(monkeypatch):
+    """The child may hold a pid its parent's parent had, after that one ended: the
+    start cached for that pid is not the child's. The child here poses as holding
+    its parent's pid, and its status says another start."""
+    parents = fifo.own_start()
+    reader, writer = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.close(reader)
+            parent = os.getppid()
+            monkeypatch.setattr(os, "getpid", lambda: parent)
+            monkeypatch.setattr(
+                procinfo,
+                "status",
+                lambda pid: procinfo.Status(1, 1, procinfo.RUNNING, "child-start", 0),
+            )
+            os.write(writer, fifo.own_start().encode())
+        finally:
+            os._exit(0)
+    os.close(writer)
+    with os.fdopen(reader) as said:
+        child_start = said.read()
+    os.waitpid(child, 0)
+
+    assert parents != "child-start"
+    assert child_start == "child-start"
 
 
 def test_a_holder_line_reads_back_as_the_same_live_holder():

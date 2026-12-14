@@ -806,8 +806,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   reads a file, `.replace()`s text and writes that same file back, and points
   to `apply-edits`. Only the Python's own code counts, and pattern-based edits
   (`re.sub`, `sed`) pass. So do edits of files that are all provably under
-  `/tmp/` (scratch copies, an agent's scratchpad), compared by real path, so
-  macOS's `/private/tmp/` counts: a literal path, `Path()` of
+  `/tmp/` (scratch copies, an agent's scratchpad), compared after resolving
+  links, so macOS's `/private/tmp/` counts and a link in `/tmp/` to a file
+  elsewhere doesn't: a literal path, `Path()` of
   one, or `sys.argv[i]` from the command line, directly or through a name
   bound once; a shell variable counts when it's set once, before the python
   command, to a plain value.

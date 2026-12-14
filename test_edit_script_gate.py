@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -129,13 +131,44 @@ def test_an_edit_of_a_file_under_tmp_passes(monkeypatch, capsys, command):
     assert run_hook(monkeypatch, capsys, command) == (0, "")
 
 
-def test_an_edit_through_a_link_to_tmp_passes(monkeypatch, capsys, tmp_path):
+def made_folder(parent):
+    folder = Path(tempfile.mkdtemp(dir=parent, prefix=".edit-script-gate-test-"))
+    yield folder
+    shutil.rmtree(folder)
+
+
+@pytest.fixture
+def in_tmp():
+    """A folder in /tmp itself: tmp_path can be anywhere."""
+    yield from made_folder("/tmp")
+
+
+@pytest.fixture
+def outside_tmp():
+    """A folder in the home folder, whose real path isn't under /tmp."""
+    if gate.under_tmp(str(Path.home() / "x")):
+        pytest.skip("the home folder is under /tmp")
+    yield from made_folder(Path.home())
+
+
+def test_an_edit_through_a_link_to_tmp_passes(monkeypatch, capsys, outside_tmp):
     """As on macOS, where /tmp is a link and Claude Code may name /private/tmp: the
     real paths are compared. The hook only reads the command, so /tmp is untouched."""
-    link = tmp_path / "tmp"
+    link = outside_tmp / "tmp"
     link.symlink_to("/tmp")
     command = f"python3 - <<'EOF'\n{edit_of(repr(f'{link}/x/labels.py'))}EOF"
     assert run_hook(monkeypatch, capsys, command) == (0, "")
+
+
+def test_an_edit_through_a_link_in_tmp_to_a_folder_elsewhere_is_refused(
+    monkeypatch, capsys, in_tmp, outside_tmp
+):
+    link = in_tmp / "out"
+    link.symlink_to(outside_tmp)
+    command = f"python3 - <<'EOF'\n{edit_of(repr(f'{link}/labels.py'))}EOF"
+    code, err = run_hook(monkeypatch, capsys, command)
+    assert code == 2
+    assert "apply-edits" in err
 
 
 @pytest.mark.parametrize(

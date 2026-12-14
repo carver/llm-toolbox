@@ -2898,6 +2898,34 @@ def test_a_record_says_when_the_job_joined_started_and_ended(box, background):
     assert two["how"] == "slot" and two["lane"] == "normal", two
 
 
+# A waiter's ps calls a second, behind a live holder, at heavy's own poll: each `ps -p`
+# costs about 4 ms of CPU on GitHub's macOS runner, so 5 a second is 2% of a core.
+PS_PER_SECOND = 5
+
+
+@macos_only("a status there is a ps, which the test counts")
+def test_a_waiter_behind_a_live_holder_spends_little_on_ps(box, background, ps_calls):
+    tmp_path, _, _ = box
+    command, started, release = blocker(tmp_path, "a")
+    holder = background("--", *command)
+    wait_until(started.exists, "the holder to start")
+    waiter = background(
+        "--", "true", session="s-waiter", PATH=os.environ["PATH"], HEAVY_POLL="1"
+    )
+    wait_until(lambda: entries(tmp_path), "the waiter to queue")
+    ps_calls.write_text("")
+    begun = time.monotonic()
+    time.sleep(5)  # fixed sleep: the rate is counted over a span of heavy's polls
+    calls = ps_calls.read_text().splitlines()
+    rate = len(calls) / (time.monotonic() - begun)
+    release.touch()
+    for proc in (holder, waiter):
+        finish(proc)
+
+    print(f"ps calls a second: {rate:.1f}, by arguments: {sorted(set(calls))}")
+    assert rate <= PS_PER_SECOND, calls
+
+
 def test_a_running_job_shows_in_history_as_running(box, background):
     tmp_path, _, env = box
     command, started, release = blocker(tmp_path, "a")

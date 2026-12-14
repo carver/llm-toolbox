@@ -381,7 +381,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   turn in a queue in the git dir, for up to `$WT_SHIP_WAIT` seconds behind one
   holder (30 minutes, starting again when the holder changes; `--no-wait`
   stops at once), looking every `$WT_SHIP_POLL` seconds, and clears a flag or entry
-  whose process on this host has ended, and an entry a crash left cut short. A wait of `$FIFO_LOCK_SECONDS` (5) for
+  whose process on this host has ended (never one whose process can't be read),
+  and an entry a crash left cut short. A wait of `$FIFO_LOCK_SECONDS` (5) for
   the queue folder's lock names the process holding it, and how to continue it
   when it's stopped. It stops before any check on uncommitted changes, or
   untracked files, in the main tree that touch the same files. Once landed, it
@@ -686,7 +687,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   its history and record live in `$HEAVY_DIR`
   (`/tmp/heavy`); inside own-pids' namespace (`$OWN_PIDS`), where other
   sessions' jobs look ended, heavy refuses that shared queue, exit 125
-  (`$HEAVY_SHARED_DIR` stands in for it in the tests). A Ctrl-Z
+  (`$HEAVY_SHARED_DIR` stands in for it in the tests). A slot or entry whose
+  process on this host has ended is cleared, never one whose process can't be
+  read. A Ctrl-Z
   while heavy holds the queue's lock, a moment at each
   look, stops it once it lets go; a wait of `$FIFO_LOCK_SECONDS` (5) for that lock
   names the process holding it, and how to continue it when it's stopped. For
@@ -1420,6 +1423,14 @@ lane's cores and keeps to its share by `CARGO_BUILD_JOBS` alone, which `heavy
 status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
 to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
 There is no speed probe, so no `--alone` line names the machine's speed.
+
+heavy's queue and wt-ship's landing flag tell a holder that ended from a live one
+by its PID and start time, which on macOS come from `ps` (`lib/procinfo.py`): one
+`ps -p` a look, about one and a half a second for a heavy waiter at its one-second
+poll. `ps` tells a start to the second, so a holder that ended and whose PID a new
+process took within that second reads as alive until the new one ends. A holder
+whose process can't be read counts as alive. heavy's record takes the boot time
+from `sysctl kern.boottime`.
 
 There is no macOS here. To see a change fail or pass there, push it as a topic
 branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,

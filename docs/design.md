@@ -293,6 +293,52 @@ check and heavy-bench all failed there.
   isn't a zombie yet, so waitid doesn't see it, and the macOS job's stop tests
   failed on that window.
 
+### On macOS, the queues tell a live holder through ps, to the second (2026-12-13)
+
+`lib/fifo.py` read `/proc/PID/stat` to tell whether an entry's or slot's process was
+alive, stopped, or the one recorded (its start time). macOS has no /proc, so every
+holder on this host read as ended: heavy ran two jobs in a lane at once and wt-ship
+two landings. fifo's `started()` and `stopped()`, and heavyjobs' parents and boot
+time, now go through `lib/procinfo.py`.
+
+- Linux is unchanged: the start is stat's clock ticks, so holder lines written by the
+  old code and the new compare equal while both read the same queue folders. The
+  one difference: a read that fails with ESRCH, the process gone mid-read, is now
+  "no such process", as procinfo has it, where fifo called it unreadable.
+- On macOS the start is lstart, `ps`'s start to the second, five words. The holder
+  line is fields split on spaces, so procinfo gives it as epoch seconds, one word.
+  `ps` prints lstart in the caller's time zone (on the runner the same process read
+  `02:49:19` under `TZ=UTC0`, `08:19:19` under `Asia/Kolkata` and `21:49:19` the day
+  before under `America/New_York`), so procinfo runs `ps` with `TZ=UTC0`: two
+  sessions with different zones read the same start, and no daylight saving hour
+  repeats. A pid a new process takes within the second its holder ended reads as
+  the old holder, which delays the queue until the new process ends but never lets
+  two holders in.
+- Fail closed: a status that can't be read (procinfo's Unknown, a hidden /proc) is
+  `""`, and a holder whose process can't be read is never gone. Calling a live
+  holder gone lets two jobs into one lane or two landings into one main tree;
+  calling a dead one alive only waits.
+- Cost: each look is a `ps -p`, about 6 ms (4 ms of CPU) on the runner. A heavy
+  waiter behind a live holder, at its one-second poll, ran 3.0 to 3.1 a second: half
+  for the holder, half for its own start, which each take of the queue's lock
+  records, inside the lock. A process's own start can't change, so it is read once
+  (`own_start`), which leaves one and a half a second, about 0.6% of a core.
+  procmatch's wait (getpgid on most polls, a full status once a second) wasn't
+  needed: the brief's line for it was a tenth of a core. A macOS test counts the
+  `ps` calls through a logged `ps` on PATH and fails past 5 a second.
+- The boot time heavy's record compares jobs with is `sysctl -n kern.boottime`
+  without /proc: on the runner `{ sec = 1797216426, usec = 0 } Mon Dec 14 02:47:06
+  2026`. `HEAVY_STAT` still stands in where a test sets it. A job's parents come
+  from one listing (two `ps` calls, about 50 ms) rather than a `ps` per parent; one
+  that fails leaves them empty, never the job unrecorded.
+- In the tests: macOS's `ps -o pending=` and `-o sigmask=` printed 0 for a process
+  with SIGTSTP blocked and pending, so test_fifo.py's helper sees its own pending
+  stop, from a thread that blocks the stop signals and polls `sigpending()`.
+  `script(1)` gave the terminal test an empty line on macOS, as util-linux's did
+  inside own-pids: it ends the input (`^D`) before the command reads. The test makes
+  its own pseudo-terminal, which holds what was typed until it's read, and now runs
+  inside own-pids too.
+
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 
 heavy let one more job start beside a holder that left cores idle, on the same cores

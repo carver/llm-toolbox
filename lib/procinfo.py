@@ -85,6 +85,14 @@ def children(pid: int) -> list[int]:
     return _BACKEND.children(pid)
 
 
+def parents(pid: int, most: int) -> list[tuple[int, str]]:
+    """`pid`'s parents, nearest first, as (pid, name) pairs, up to `most` of them,
+    ending below pid 2 or at a process that can't be read; a parent whose name can't
+    be read is named "?". On Linux each is read on its own, as in /proc; elsewhere
+    they come from one listing, which costs less than a ps for each."""
+    return _BACKEND.parents(pid, most)
+
+
 def status(pid: int) -> Status | None:
     """`pid`'s state, or None when there is no such process. Raises OSError when it
     exists but can't be read (a /proc that hides other users', a ps that failed)."""
@@ -170,6 +178,20 @@ class _ProcBackend:
                 found += [int(kid) for kid in task.read_text().split()]
             except OSError:
                 continue
+        return found
+
+    def parents(self, pid: int, most: int) -> list[tuple[int, str]]:
+        found = []
+        while len(found) < most:
+            fields = _stat_fields(pid)
+            if fields is None:
+                break
+            pid = int(fields[1])
+            if pid <= 1:
+                break
+            comm = _read(PROC / str(pid) / "comm")
+            name = "?" if comm is None else comm.decode(errors="replace").strip()
+            found.append((pid, name))
         return found
 
     def status(self, pid: int) -> Status | None:
@@ -260,6 +282,18 @@ class _PsBackend:
             ["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False
         )
         return [int(kid) for kid in done.stdout.split()]
+
+    def parents(self, pid: int, most: int) -> list[tuple[int, str]]:
+        listed = self.processes()
+        found: list[tuple[int, str]] = []
+        while len(found) < most and pid in listed:
+            parent = listed[pid].parent
+            if parent is None or parent <= 1:
+                break
+            known = listed.get(parent)
+            found.append((parent, "?" if known is None else known.name))
+            pid = parent
+        return found
 
     def status(self, pid: int) -> Status | None:
         return parse_status(

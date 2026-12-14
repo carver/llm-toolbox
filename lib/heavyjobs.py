@@ -4,8 +4,8 @@ afterwards: which jobs ran beside it, for whom, and how they got in.
 Each job a heavy queues or runs outside the queue adds two JSON lines to
 HEAVY_DIR/jobs.jsonl, one as it starts and one as it ends, sharing the job's `id`; a
 job whose heavy was killed leaves only the first; when it is this host's and began
-before this boot (btime in /proc/stat, or the HEAVY_STAT file in the tests), it
-ended by the boot. A heavy inside a job adds none: its work is the job's.
+before this boot (btime in /proc/stat, or `sysctl kern.boottime` without /proc, or
+the HEAVY_STAT file in the tests), it ended by the boot. A heavy inside a job adds none: its work is the job's.
 
 The start line holds when the job joined the queue (`joined`) and started (`at_start`),
 epoch seconds; the process (`session`, `pid`, `proc_start`, `host`, and `parents`, its
@@ -35,6 +35,7 @@ import re
 import shlex
 import signal
 import socket
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -42,6 +43,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import fifo
+import procinfo
 
 VERSION = 1
 NAME = "jobs.jsonl"
@@ -85,22 +87,12 @@ def shown(command):
 
 
 def parents(pid):
-    """Process pid's parents, nearest first, as [pid, name] pairs, up to PARENTS."""
-    found = []
-    while len(found) < PARENTS:
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text()
-        except OSError:
-            break
-        pid = int(stat.rsplit(")", 1)[1].split()[1])
-        if pid <= 1:
-            break
-        try:
-            name = Path(f"/proc/{pid}/comm").read_text().strip()
-        except OSError:
-            name = "?"
-        found.append([pid, name])
-    return found
+    """Process pid's parents, nearest first, as [pid, name] pairs, up to PARENTS; none
+    when they can't be listed (a ps that failed), so the job is still recorded."""
+    try:
+        return [list(pair) for pair in procinfo.parents(pid, PARENTS)]
+    except OSError:
+        return []
 
 
 def guarded(write):
@@ -206,14 +198,24 @@ def running(job):
 @functools.cache
 def boot_time():
     """When this machine last booted, as an epoch time (btime in /proc/stat, or the
-    HEAVY_STAT file, the tests' stand-in); 0 when it can't be read, so no job counts
-    as begun before it."""
+    HEAVY_STAT file, the tests' stand-in; without /proc, `sysctl -n kern.boottime`'s
+    `{ sec = N, usec = M } DATE`); 0 when it can't be read, so no job counts as
+    begun before it."""
+    stand_in = os.environ.get("HEAVY_STAT")
     try:
-        stat = Path(os.environ.get("HEAVY_STAT") or "/proc/stat")
-        for line in stat.read_text().splitlines():
+        if not stand_in and not procinfo.LINUX:
+            said = subprocess.run(
+                ["sysctl", "-n", "kern.boottime"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            found = re.search(r"\bsec = (\d+)", said)
+            return float(found[1]) if found else 0.0
+        for line in Path(stand_in or "/proc/stat").read_text().splitlines():
             if line.startswith("btime "):
                 return float(line.split()[1])
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.CalledProcessError):
         pass
     return 0.0
 

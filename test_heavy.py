@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import linux_only, wait_or_warn
+from conftest import linux_only, macos_only, tool_first_on_path, wait_or_warn
 
 ROOT = Path(__file__).resolve().parent
 SCRIPT = ROOT / "bin" / "heavy"
@@ -30,6 +30,7 @@ import fifo
 import heavyjobs
 import heavyqueue
 import machinespeed
+import procinfo
 
 # The machine's speed: heavy's probe, and the speed line of an --alone job. Linux-only
 # for now, by the user's decision: heavy on macOS runs without them.
@@ -2758,6 +2759,60 @@ def booted(tmp_path, monkeypatch):
 
 
 BOOTED = 1_000_000
+
+
+def test_a_jobs_parents_are_named_nearest_first():
+    shell = subprocess.Popen(["bash", "-c", "sleep 60 & wait"], start_new_session=True)
+    try:
+        wait_until(lambda: procinfo.children(shell.pid), "the shell's sleep")
+        (sleep,) = procinfo.children(shell.pid)
+        found = heavyjobs.parents(sleep)
+    finally:
+        os.killpg(shell.pid, signal.SIGKILL)
+        shell.wait()
+
+    assert found[0] == [shell.pid, "bash"], found
+    assert found[1][0] == os.getpid() and found[1][1] not in ("", "?"), found
+    assert found[2][0] == os.getppid(), found
+    assert len(found) <= heavyjobs.PARENTS
+
+
+@pytest.fixture
+def without_proc(tmp_path, monkeypatch):
+    """A system with no /proc, as macOS, whose `sysctl` says the machine booted at
+    BOOTED."""
+    monkeypatch.delenv("HEAVY_STAT", raising=False)
+    monkeypatch.setattr(procinfo, "LINUX", False)
+    tool_first_on_path(
+        tmp_path / "fake-sysctl",
+        monkeypatch,
+        "sysctl",
+        '#!/bin/sh\n[ "$*" = "-n kern.boottime" ] || exit 2\n'
+        f'echo "{{ sec = {BOOTED}, usec = 512094 }} Mon Jan 12 13:46:40 1970"\n',
+    )
+    heavyjobs.boot_time.cache_clear()
+    yield
+    heavyjobs.boot_time.cache_clear()
+
+
+def test_without_proc_the_boot_time_comes_from_sysctl(without_proc):
+    assert heavyjobs.boot_time() == BOOTED
+
+
+def test_without_proc_the_tests_stand_in_still_gives_the_boot_time(
+    without_proc, booted
+):
+    assert heavyjobs.boot_time() == BOOTED
+
+
+@macos_only("sysctl's kern.boottime is the boot time there")
+def test_the_boot_time_is_a_moment_before_now():
+    heavyjobs.boot_time.cache_clear()
+    try:
+        booted = heavyjobs.boot_time()
+    finally:
+        heavyjobs.boot_time.cache_clear()
+    assert time.time() - 90 * 86400 < booted < time.time()
 
 
 @pytest.mark.parametrize(

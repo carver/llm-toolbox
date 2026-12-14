@@ -171,6 +171,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import procinfo
+
 KEEP_ENV = [
     "LANG",
     "LC_ALL",
@@ -258,18 +261,25 @@ class Usage(Exception):
 
 
 def tree(pid: int) -> list[int]:
-    """`pid` and every process under it, parents first, read from each one's
-    /proc/PID/task/*/children: only that tree, never all of /proc, so no broken
-    test can widen it to every process."""
+    """`pid` and every process under it, parents first, read one parent at a time
+    (procinfo.children): only that tree, never every process, so no broken test can
+    widen it to every process."""
     found = [pid]
     for parent in found:
-        for children in Path(f"/proc/{parent}/task").glob("*/children"):
-            try:
-                kids = children.read_text().split()
-            except OSError:
-                continue
-            found += [int(kid) for kid in kids if int(kid) not in found]
+        found += [kid for kid in procinfo.children(parent) if kid not in found]
     return found
+
+
+def is_tmux_server(pid: int) -> bool:
+    """Whether `pid` is a tmux server: on Linux its name reads `tmux: server`; on
+    macOS, where tmux sets no title, a process named `tmux` that launchd (pid 1)
+    adopted, as a daemonized server is and a client isn't."""
+    process = procinfo.processes().get(pid)
+    if process is None:
+        return False
+    if procinfo.LINUX:
+        return process.name == "tmux: server"
+    return process.name == "tmux" and process.parent == 1
 
 
 def kill_tmux_server(pid: int | None) -> list[int]:
@@ -277,12 +287,7 @@ def kill_tmux_server(pid: int | None) -> list[int]:
     theirs, and returns the pids killed. By pid, not socket name: a name repeats in
     every TMUX_TMPDIR, another run's included. Nothing, when `pid` is no longer a
     tmux server, as when it ended and the pid went to another process."""
-    if pid is None:
-        return []
-    try:
-        if Path(f"/proc/{pid}/comm").read_text().strip() != "tmux: server":
-            return []
-    except OSError:
+    if pid is None or not is_tmux_server(pid):
         return []
     # The whole tree before the first signal: a killed parent's children move to
     # another parent.
@@ -452,6 +457,25 @@ def pipe(a: socket.socket, b: socket.socket) -> None:
 
 
 # ---------------------------------------------------------------- the box
+
+# Runs as the box's user: prints each regular file under argv[1], not following
+# links, as its path relative to argv[1], its size and its modification time, each
+# ended by a NUL, as `find -type f -printf '%P\0%s\0%T@\0'` would.
+LIST_FILES = (
+    "import os, stat, sys\n"
+    "top = sys.argv[1]\n"
+    "for folder, _, names in os.walk(top):\n"
+    "    for name in names:\n"
+    "        path = os.path.join(folder, name)\n"
+    "        try:\n"
+    "            st = os.lstat(path)\n"
+    "        except OSError:\n"
+    "            continue\n"
+    "        if stat.S_ISREG(st.st_mode):\n"
+    "            rel = os.path.relpath(path, top)\n"
+    "            sys.stdout.buffer.write(os.fsencode(rel) + b'\\0' + str(st.st_size).encode()\n"
+    "                                    + b'\\0' + repr(st.st_mtime).encode() + b'\\0')\n"
+)
 
 # Runs in the box: argv is the environment file, the folder to start in, "-" or
 # PORT:SOCKET, then the command. With PORT:SOCKET it serves 127.0.0.1:PORT in the
@@ -687,16 +711,9 @@ class Box:
     def files(self, folder: Path) -> list[tuple[str, int, float]]:
         """Regular files under `folder`, not following links, as (relative path,
         size, modification time)."""
+        # find -printf would do, but macOS's find lacks it.
         done = subprocess.run(
-            [
-                *self.as_user(),
-                "find",
-                str(folder),
-                "-type",
-                "f",
-                "-printf",
-                r"%P\0%s\0%T@\0",
-            ],
+            [*self.as_user(), "python3", "-c", LIST_FILES, str(folder)],
             capture_output=True,
             check=False,
         )

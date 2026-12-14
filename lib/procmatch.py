@@ -12,46 +12,32 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-PROC = Path("/proc")
+import procinfo
+
 NONE_MATCHED = 1
 SEVERAL_MATCHED = 2
+UNLISTED = 5  # the processes couldn't be listed well enough to spare the caller's
 LISTED_CHARS = 200
 LISTED_HEAD = 80  # of those, the command line's start
 LISTED_CONTEXT = 40  # on each side of the match
 
 
-def _read(path: Path) -> bytes | None:
+def elapsed(pid: int) -> float | None:
+    """Seconds since `pid` started, or None if it is gone or can't be read."""
     try:
-        return path.read_bytes()
+        status = procinfo.status(pid)
     except OSError:
         return None
+    return None if status is None else status.age
 
 
-def _stat_fields(pid: int) -> list[bytes] | None:
-    """The stat fields after the name, which is in parentheses and may contain spaces or ")"."""
-    stat = _read(PROC / str(pid) / "stat")
-    return None if stat is None else stat[stat.rindex(b")") + 2 :].split()
-
-
-def elapsed(pid: int) -> float | None:
-    """Seconds since `pid` started, or None if it is gone."""
-    fields = _stat_fields(pid)
-    uptime = _read(PROC / "uptime")
-    if fields is None or uptime is None:
-        return None
-    started = int(fields[19]) / os.sysconf("SC_CLK_TCK")  # stat field 22, starttime
-    return max(0.0, float(uptime.split()[0]) - started)
-
-
-def parent_of(pid: int) -> int | None:
-    fields = _stat_fields(pid)
-    return None if fields is None else int(fields[1])
-
-
-def parents(pid: int) -> Iterator[int]:
-    """`pid`'s parent, then its parent's, and so on up the tree, stopping at a loop."""
+def parents(pid: int, listed: dict[int, procinfo.Process]) -> Iterator[int]:
+    """`pid`'s parent, then its parent's, and so on up the tree, stopping at a loop or
+    a process `listed` lacks."""
     seen = {pid}
-    while (parent := parent_of(pid)) and parent not in seen:
+    while (process := listed.get(pid)) and (parent := process.parent):
+        if parent in seen:
+            break
         yield parent
         seen.add(parent)
         pid = parent
@@ -70,76 +56,56 @@ def clock(seconds: float) -> str:
     return f"{minutes:02}:{secs:02}"
 
 
-def ancestors(pid: int) -> set[int]:
-    return {pid, *parents(pid)}
-
-
 def running_in(folder: Path) -> dict[int, str]:
     """pid -> command line of each process we can read whose current directory or
     executable is `folder` or inside it, even after that was deleted. Never the
     caller, its ancestors, or its pipeline siblings (`wt-ship | tee`): processes in
     the caller's group whose parent is one of its ancestors."""
-    folder = folder.resolve()
-    mine = ancestors(os.getpid())
+    listed = procinfo.processes()
+    mine = procinfo.ancestors(os.getpid(), listed)
     group = os.getpgrp()
     found = {}
-    for pid, (_, cmdline) in processes().items():
-        fields = _stat_fields(pid)
-        if pid in mine or fields is None:
+    working = procinfo.inside(folder)
+    for pid, process in listed.items():
+        if pid in mine or process.parent is None:
             continue
-        if int(fields[2]) == group and int(fields[1]) in mine:  # stat's pgrp, ppid
+        if process.group == group and process.parent in mine:
             continue
-        if any(_link_inside(PROC / str(pid) / link, folder) for link in ("cwd", "exe")):
-            found[pid] = cmdline
+        if pid in working:
+            found[pid] = process.cmdline
     return found
-
-
-def _link_inside(link: Path, folder: Path) -> bool:
-    try:
-        target = os.readlink(link)
-    except OSError:  # another user's, exited mid-scan, or a kernel thread
-        return False
-    return Path(target.removesuffix(" (deleted)")).is_relative_to(folder)
 
 
 def processes() -> dict[int, tuple[str, str]]:
     """pid -> (name, full command line) for every process we can see."""
-    found = {}
-    for entry in PROC.iterdir():
-        if not entry.name.isdigit():
-            continue
-        comm = _read(entry / "comm")
-        cmdline = _read(entry / "cmdline")
-        if comm is None or cmdline is None:
-            continue
-        name = comm.decode(errors="replace").strip()
-        full = (
-            cmdline.replace(b"\0", b" ").decode(errors="replace").strip() or f"[{name}]"
-        )
-        found[int(entry.name)] = (name, full)
-    return found
+    return {pid: (p.name, p.cmdline) for pid, p in procinfo.processes().items()}
 
 
-def matches(pattern: str, full: bool) -> dict[int, str]:
-    """pid -> command line of every match: exact name, or with `full` a regex
-    over the command line. Never the caller or its ancestors."""
+def matches(
+    pattern: str, full: bool, listed: dict[int, procinfo.Process]
+) -> dict[int, str]:
+    """pid -> command line of every match in `listed`: exact name, or with `full` a
+    regex over the command line. Never the caller or its ancestors."""
     regex = re.compile(pattern) if full else None
-    skip = ancestors(os.getpid())
+    skip = procinfo.ancestors(os.getpid(), listed)
     return {
-        pid: cmdline
-        for pid, (name, cmdline) in processes().items()
-        if pid not in skip and (regex.search(cmdline) if regex else name == pattern)
+        pid: process.cmdline
+        for pid, process in listed.items()
+        if pid not in skip
+        and (regex.search(process.cmdline) if regex else process.name == pattern)
     }
 
 
-def started_by_notes(found: dict[int, str]) -> dict[int, str]:
+def started_by_notes(
+    found: dict[int, str], listed: dict[int, procinfo.Process]
+) -> dict[int, str]:
     """pid -> "  (started by PID)" for each match that another match started, directly
-    or further up its tree, naming the nearest; "" for the rest. The usual case is a job
-    and the wrapper shell that launched it, `bash -c "... job ..."`, whose own command
-    line matches too."""
+    or further up its tree in `listed`, naming the nearest; "" for the rest. The usual
+    case is a job and the wrapper shell that launched it, `bash -c "... job ..."`,
+    whose own command line matches too."""
     notes = {}
     for pid in found:
-        starter = next((p for p in parents(pid) if p in found), None)
+        starter = next((p for p in parents(pid, listed) if p in found), None)
         notes[pid] = f"  (started by {starter})" if starter else ""
     return notes
 
@@ -163,14 +129,16 @@ def shortened(cmdline: str, pattern: str, full: bool) -> str:
     return cmdline[:LISTED_HEAD] + gap + cmdline[start:end] + note
 
 
-def none_matched(pattern: str, prog: str, full: bool) -> int:
-    """Says nothing matched, on stderr, and returns the exit status for it. A name that
-    matches nothing but would match command lines with -f gets those listed: a common
-    slip is passing a command line without -f."""
+def none_matched(
+    pattern: str, prog: str, full: bool, listed: dict[int, procinfo.Process]
+) -> int:
+    """Says nothing in `listed` matched, on stderr, and returns the exit status for it.
+    A name that matches nothing but would match command lines with -f gets those
+    listed: a common slip is passing a command line without -f."""
     print(f"{prog}: no process matches {pattern!r}", file=sys.stderr)
     if not full:
         try:
-            would = matches(pattern, full=True)
+            would = matches(pattern, True, listed)
         except re.error:
             would = {}
         if would:
@@ -185,17 +153,18 @@ def none_matched(pattern: str, prog: str, full: bool) -> int:
 
 
 def exactly_one(pattern: str, full: bool, prog: str) -> tuple[int, str] | int:
-    """The single match as (pid, command line), or, after explaining on
-    stderr, the exit status for none (NONE_MATCHED) or several (SEVERAL_MATCHED)."""
-    found = matches(pattern, full)
+    """The single match as (pid, command line), from one listing, or, after explaining
+    on stderr, the exit status for none (NONE_MATCHED) or several (SEVERAL_MATCHED)."""
+    listed = procinfo.processes()
+    found = matches(pattern, full, listed)
     if not found:
-        return none_matched(pattern, prog, full)
+        return none_matched(pattern, prog, full, listed)
     if len(found) > 1:
         print(
             f"{prog}: {len(found)} processes match {pattern!r}; acted on none:",
             file=sys.stderr,
         )
-        notes = started_by_notes(found)
+        notes = started_by_notes(found, listed)
         for pid, cmdline in sorted(found.items()):
             print(
                 f"  {pid}  {shortened(cmdline, pattern, full)}{notes[pid]}",
@@ -218,15 +187,27 @@ def command_line(pid: int) -> str | None:
 
 
 def running(pid: int) -> bool:
-    """Whether `pid` still runs. A zombie has exited and only waits for its parent to reap it."""
-    fields = _stat_fields(pid)
-    return fields is not None and fields[0] != b"Z"
+    """Whether `pid` still runs. A zombie has exited and only waits for its parent to
+    reap it. A state that can't be read (a ps that failed) counts as running while the
+    pid exists: only a definite "no such process" or zombie means it's gone."""
+    try:
+        status = procinfo.status(pid)
+    except OSError:
+        return procinfo.exists(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
 
 
 def wait_gone(pid: int, seconds: float | None, interval: float = 0.05) -> bool:
-    """Waits for `pid` to exit; `None` waits forever. False on timeout."""
+    """Waits for `pid` to exit; `None` waits forever. False on timeout. Between two
+    looks at its state, which may cost a ps (procinfo.STATUS_INTERVAL), each poll only
+    asks whether the pid exists at all, which a zombie still does."""
     deadline = None if seconds is None else time.monotonic() + seconds
-    while running(pid):
+    look = 0.0
+    while procinfo.exists(pid):
+        if time.monotonic() >= look:
+            if not running(pid):
+                break
+            look = time.monotonic() + procinfo.STATUS_INTERVAL
         if deadline is not None and time.monotonic() > deadline:
             return False
         time.sleep(interval)

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "safeps"
 LINE = re.compile(r"^\s*(\d+)\s+(\d+:)?\d\d:\d\d\s+(.*)$")
 
@@ -120,7 +122,8 @@ def test_a_command_line_with_newlines_stays_on_one_line(sleepers):
     result = safeps("-f", tag)
 
     assert listed_pids(result.stdout) == [target.pid]
-    assert "first line second line" in result.stdout
+    # Linux shows the newline as a space, macOS's ps as \012.
+    assert re.search(r"first line(?: |\\012)second line", result.stdout)
 
 
 def test_a_child_of_another_match_is_marked(shell_and_child):
@@ -135,3 +138,24 @@ def test_a_child_of_another_match_is_marked(shell_and_child):
     assert set(lines) == {shell, child}
     assert lines[child].endswith(f"(started by {shell})")
     assert "started by" not in lines[shell]
+
+
+@macos_only("ps is the only source of the listing there")
+@pytest.mark.usefixtures("ps_without_the_callers_parent")
+def test_a_listing_that_lacks_an_ancestor_lists_nothing() -> None:
+    result = safeps("-f", "python")
+    assert result.returncode == 5, result
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1, result.stderr
+
+
+@macos_only("each ps call there is a spawn")
+def test_several_matches_take_one_listing(ps_calls, sleepers) -> None:
+    """A listing is two ps calls, and it holds each match's age and parent."""
+    marker = uuid.uuid4().hex
+    sleeper(sleepers, marker)
+    sleeper(sleepers, marker)
+    result = safeps("-f", marker)
+    assert result.returncode == 0, result
+    assert len(result.stdout.splitlines()) == 2, result.stdout
+    assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()

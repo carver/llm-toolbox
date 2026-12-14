@@ -9,27 +9,48 @@ once, before the signal is sent, with exit status REFUSED and a line on stderr
 naming it. A broken match in safekill, such as a mutant that drops lib/procmatch.py's
 name test, would otherwise signal every process the user owns, every session on the
 machine included (#17); here its first stray target fails the test instead.
+
+Parents are read here, from /proc or else (macOS) one `ps -p` each, not through
+lib/procinfo.py: a mutant there must not blind the guard that catches it.
 """
 
 import os
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
 REFUSED = 86
 
 
-def under(pid: int, root: int) -> bool:
-    """Whether `root` is among `pid`'s parents, read from /proc."""
-    seen = set()
-    while pid not in seen:
-        seen.add(pid)
+def parent_of(pid: int) -> int | None:
+    """`pid`'s parent, or None when it can't be read."""
+    if Path("/proc/self/stat").exists():
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
         except OSError:
-            return False
+            return None
         # The parent pid is the field after the name, which may hold spaces or ")".
-        pid = int(stat.rsplit(")", 1)[1].split()[1])
+        return int(stat.rsplit(")", 1)[1].split()[1])
+    done = subprocess.run(
+        ["ps", "-o", "ppid=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    parent = done.stdout.strip()
+    return int(parent) if done.returncode == 0 and parent.isdigit() else None
+
+
+def under(pid: int, root: int) -> bool:
+    """Whether `root` is among `pid`'s parents; False when a parent can't be read."""
+    seen = set()
+    while pid not in seen:
+        seen.add(pid)
+        parent = parent_of(pid)
+        if parent is None:
+            return False
+        pid = parent
         if pid == root:
             return True
     return False

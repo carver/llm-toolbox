@@ -120,7 +120,15 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   a job and the wrapper shell that launched it, is marked "(started by PID)",
   and the refusal of `safekill --one` or `waitone` suggests anchoring the
   pattern with `^`. For the tests, `$WAITONE_PICKED` names a file waitone
-  writes the PID it picked to before it waits.
+  writes the PID it picked to before it waits. On macOS they read `ps`, where
+  Linux reads `/proc`, and the name differs: a `#!` script's process is named
+  for its interpreter (`bash`, `Python`, `uv` for a `uv run --script`), where
+  Linux names it for the script, and names run to 16 characters, not 15. A
+  command line shows a newline, tab or non-ASCII byte as `ps` escapes it
+  (`\012`, `M-...`), and a pattern must match that. When `ps` fails, prints a
+  line that doesn't parse (a process name holding a newline makes one), lists
+  a process twice, or misses one of the caller's ancestors, which they must
+  spare, they act on nothing and exit 5.
 - **bgrun**: `bgrun -o LOG -- CMD` starts CMD in the background, in its own
   session with stdin from /dev/null and its output in LOG, and prints CMD's
   own PID. `$!` after `cd DIR && nohup CMD &` is a subshell's PID, and killing

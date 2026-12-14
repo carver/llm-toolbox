@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import path_without
+from conftest import macos_only, path_without
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "wt-ship"
 
@@ -425,6 +425,19 @@ def test_remove_keeps_a_worktree_a_process_still_runs_in(setup, mode):
     assert landed == new and wt.exists()
     assert f"{server.pid} " in done.stdout and "sleep 60" in done.stdout, done.stdout
     assert f"worktree remove {wt}" in done.stdout, done.stdout
+
+
+@macos_only("lsof is where --remove looks for processes there")
+@pytest.mark.usefixtures("failing_lsof")
+def test_remove_keeps_the_worktree_when_lsof_fails_after_printing_some(setup):
+    _, main, wt, _ = setup
+    new = commit(wt, "a.py", "x = 1\n", "Add a")
+
+    done = ship(main, "-C", str(wt), "--local", "--remove")
+
+    assert done.returncode == 0, done.stderr
+    assert main_head(main) == new and wt.exists()
+    assert "couldn't look for processes" in done.stdout, done.stdout
 
 
 def test_remove_is_refused_in_the_main_tree(setup):

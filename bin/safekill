@@ -19,7 +19,8 @@ shell's command line holds the pattern too. The --one listing marks the job
 Exit status: 0 signaled (and, with --wait, every signaled process exited),
 1 nothing matched, 2 --one found several (listed, none signaled) or a usage
 error (unknown signal, bad pattern), 3 a signal failed or a process outlived
---wait. See also waitone.
+--wait, 5 the processes couldn't be listed well enough to tell the caller's
+ancestors (macOS; nothing signaled). See also waitone.
 """
 
 import argparse
@@ -31,7 +32,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from procmatch import exactly_one, matches, none_matched, shortened, wait_gone
+from procinfo import Unknown, processes
+from procmatch import UNLISTED, exactly_one, matches, none_matched, shortened, wait_gone
 
 FAILED = 3
 
@@ -100,9 +102,10 @@ def targets(args: argparse.Namespace) -> dict[int, str] | int:
         pid, cmdline = found
         pids = {pid: cmdline}
     else:
-        pids = matches(args.pattern, args.full)
+        listed = processes()
+        pids = matches(args.pattern, args.full, listed)
         if not pids:
-            return none_matched(args.pattern, "safekill", args.full)
+            return none_matched(args.pattern, "safekill", args.full, listed)
     return {
         pid: shortened(cmdline, args.pattern, args.full)
         for pid, cmdline in pids.items()
@@ -142,7 +145,11 @@ def main(argv: list[str] | None = None) -> int:
             re.compile(args.pattern)
         except re.error as e:
             parser.error(f"bad pattern {args.pattern!r}: {e}")
-    found = targets(args)
+    try:
+        found = targets(args)
+    except Unknown as error:
+        print(f"safekill: {error}; signaled nothing", file=sys.stderr)
+        return UNLISTED
     if isinstance(found, int):
         return found
     if args.dry_run:

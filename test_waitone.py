@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "waitone"
 
 
@@ -225,3 +227,30 @@ def test_a_shell_and_its_child_are_told_apart_in_the_refusal(shell_and_child) ->
     )
     assert f"(started by {shell})" in child_line
     assert "^" in result.stderr and "bgrun" in result.stderr
+
+
+@macos_only("ps is the only source of the listing there")
+@pytest.mark.usefixtures("ps_without_the_callers_parent")
+def test_a_listing_that_lacks_an_ancestor_waits_for_nothing() -> None:
+    marker = uuid.uuid4().hex
+    sleeper = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(300)", marker]
+    )
+    try:
+        result = waitone("-f", marker, "-t", "5")
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+    assert result.returncode == 5, result
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1, result.stderr
+
+
+@macos_only("each ps call there is a spawn")
+def test_several_matches_take_one_listing(ps_calls, sleepers) -> None:
+    """A listing is two ps calls."""
+    marker = uuid.uuid4().hex
+    start(sleepers, marker, 300)
+    start(sleepers, marker, 300)
+    assert waitone("-f", marker, "--timeout", "5").returncode == 2
+    assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()

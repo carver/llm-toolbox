@@ -2621,6 +2621,7 @@ def test_where_jobs_arent_pinned_a_lanes_busy_share_is_the_machines(monkeypatch)
     monkeypatch.delenv("HEAVY_BUSY")
     others = cpus[1:] or cpus
 
+    monkeypatch.setattr(cores, "pinnable", lambda: True)
     pinned = heavyqueue.busy_now(others)
     monkeypatch.setattr(cores, "pinnable", lambda: False)
     unpinned = heavyqueue.busy_now(others)

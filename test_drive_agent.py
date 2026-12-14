@@ -34,7 +34,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import linux_only
+from conftest import linux_only, macos_only
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from procmatch import running
@@ -473,7 +473,14 @@ def make_env(tmp_path):
     e = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
+        if k
+        not in (
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        )
     }
     e.update(
         PATH=f"{bin_dir}:{SYSTEM_PATH}",
@@ -595,6 +602,74 @@ def test_agent_gets_only_its_own_environment(tmp_path, env):
     assert agent_env["HOME"].endswith("/jason2")
     assert agent_env["HTTPS_PROXY"].startswith("http://127.0.0.1:")
     assert not any("/home/" in p for p in agent_env["PATH"].split(":")[1:])
+
+
+def test_claude_takes_the_token_from_the_environment_without_a_login_file(
+    tmp_path, env
+):
+    """macOS keeps Claude Code's login in the Keychain, not ~/.claude/.credentials.json."""
+    (Path(env["HOME"]) / ".claude" / ".credentials.json").unlink()
+    env = {**env, "CLAUDE_CODE_OAUTH_TOKEN": "from-the-environment"}
+    out = tmp_path / "out"
+
+    drive(
+        env,
+        "run",
+        scenario(tmp_path, turns=["hi"]),
+        "--harness",
+        "claude",
+        "--name",
+        "jason9",
+        "--out",
+        out,
+    )
+
+    agent_env = json.loads((out / "files" / "seen.json").read_text())["env"]
+    # Blanked as the harness's token: the agent got this value.
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == "REDACTED"
+
+
+def test_without_a_token_or_login_file_claude_is_a_usage_error(tmp_path, env):
+    (Path(env["HOME"]) / ".claude" / ".credentials.json").unlink()
+
+    result = drive(
+        env,
+        "run",
+        scenario(tmp_path, turns=["hi"]),
+        "--harness",
+        "claude",
+        "--name",
+        "jason10",
+        "--out",
+        tmp_path / "out",
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in result.stderr
+
+
+@macos_only("the refusal of isolation off Linux")
+def test_off_linux_default_isolation_is_a_usage_error_naming_the_way_out(tmp_path, env):
+    env = {k: v for k, v in env.items() if k != "DRIVE_AGENT_ISOLATION"}
+
+    result = drive(
+        env,
+        "run",
+        scenario(tmp_path, turns=["hi"]),
+        "--harness",
+        "claude",
+        "--name",
+        "jason11",
+        "--out",
+        tmp_path / "out",
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stderr.count("\n") == 1
+    assert "DRIVE_AGENT_ISOLATION=none" in result.stderr
+    assert not (tmp_path / "out").exists()
 
 
 def test_codex_gets_its_access_token_and_no_refresh_token_or_driver_config(

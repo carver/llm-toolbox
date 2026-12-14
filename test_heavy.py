@@ -486,6 +486,56 @@ def test_busy_counts_the_named_cores_from_two_snapshots():
     assert cores.busy(before, after, [0, 1]) == pytest.approx(40 / 150)
 
 
+def test_the_systems_counters_name_every_core_and_never_go_down():
+    """The source heavy reads with no stand-in: /proc/stat on Linux, Mach's ticks on
+    macOS."""
+    before = cores.counters(cores.snapshot())
+    time.sleep(0.05)
+    after = cores.counters(cores.snapshot())
+
+    assert sorted(before) == list(range(os.cpu_count())), before
+    assert sorted(after) == sorted(before)
+    for core, ticks in after.items():
+        assert ticks.busy >= before[core].busy, (core, before[core], ticks)
+        assert ticks.total >= before[core].total, (core, before[core], ticks)
+
+
+def test_the_systems_counters_tick_at_clk_tck_and_count_a_spinning_child():
+    """Every core's counters gain SC_CLK_TCK ticks a second, whatever runs, and a
+    child that spins a core for a second shows in the busy ones: so a share and a
+    busy time in seconds mean what they say. Noise from other work only adds busy
+    ticks, so the bound is on the child's own CPU time."""
+    tick = os.sysconf("SC_CLK_TCK")
+    spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
+    began, before = time.monotonic(), cores.counters(cores.snapshot())
+    child = subprocess.Popen([sys.executable, "-c", spin])
+    _, _, usage = os.wait4(child.pid, 0)
+    after, ended = cores.counters(cores.snapshot()), time.monotonic()
+
+    total = sum(after[c].total - before[c].total for c in before) / len(before)
+    busy = sum(after[c].busy - before[c].busy for c in before)
+    assert total == pytest.approx((ended - began) * tick, rel=0.25)
+    assert busy >= 0.8 * (usage.ru_utime + usage.ru_stime) * tick > 0
+
+
+def test_a_32_bit_counter_that_wraps_reads_as_the_ticks_that_passed():
+    """Mach's counters are 32-bit: two reads across a wrap differ by the ticks
+    between them, and a counter that steps back reads as no time passed."""
+    reads = iter(
+        [
+            [(2**32 - 10, 5, 100, 0)],
+            [(20, 5, 150, 0)],  # user wrapped: 30 more ticks
+            [(18, 5, 160, 0)],  # user went back 2: none
+        ]
+    )
+    ticks = cores.Carried(lambda: next(reads))
+
+    first, second, third = (cores.counters(ticks.text())[0] for _ in range(3))
+
+    assert (second.busy - first.busy, second.total - first.total) == (30, 80)
+    assert (third.busy - second.busy, third.total - second.total) == (0, 10)
+
+
 def test_without_prctl_die_with_parent_does_nothing(monkeypatch):
     # macOS's libc has no prctl, so no parent-death signal to ask for.
     monkeypatch.setattr(heavyqueue.ctypes, "CDLL", lambda *_a, **_k: object())

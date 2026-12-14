@@ -282,7 +282,7 @@ def moment(cpus):
     the HEAVY_POLL seconds before it (the lowest of a tie), and the busy vCPUs of the
     whole machine then, or None when no time passed on /proc/stat (or HEAVY_STAT).
     It reuses heavy's own sample of those seconds when it took one."""
-    stat = os.environ.get("HEAVY_STAT") or "/proc/stat"
+    stat = os.environ.get("HEAVY_STAT") or None  # None: the system's, as heavy samples
     poll = float(os.environ.get("HEAVY_POLL", "1"))
     window = cores.recent(stat, poll) or cores.sample(stat, poll)
     found = cores.load(
@@ -305,7 +305,7 @@ def taken(cpus):
         load = float(words[1]) if len(words) > 1 else 0.0
         return min(cpus), load, float(words[0]), float(words[0])
     vcpu, load = moment(cpus)
-    stat = os.environ.get("HEAVY_STAT") or "/proc/stat"
+    stat = os.environ.get("HEAVY_STAT") or None
     with cores.pinned({vcpu}):
         start, own = cores.snapshot(stat), time.process_time()
         wall, process = probe()

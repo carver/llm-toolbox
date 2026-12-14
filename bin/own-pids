@@ -41,7 +41,8 @@ sudo, and unshare and setpriv from util-linux.
 
 Exit status: CMD's own (128+N when a signal N ended it); 125 when no namespace was
 made (sudo refused, unshare or setpriv failed), or a usage error. With --check: 0
-the namespace works, 125 it doesn't, with a line on stderr saying why.
+the namespace works, 125 it doesn't, with a line on stderr saying why. On any system but
+Linux, which alone has PID namespaces, it says so and exits 125 before calling sudo.
 """
 
 import json
@@ -202,6 +203,12 @@ def signal_pid(pid: int, signum: int) -> None:
 def run(command: list[str]) -> int:
     """Run the command in a namespace of its own and give its exit status, or
     NO_NAMESPACE, with a line on stderr, when none was made."""
+    if sys.platform != "linux":
+        print(
+            "own-pids: no PID namespace: PID namespaces are Linux only",
+            file=sys.stderr,
+        )
+        return NO_NAMESPACE
     bash = shutil.which("bash")
     if bash is None:
         print("own-pids: no PID namespace: bash isn't on PATH", file=sys.stderr)

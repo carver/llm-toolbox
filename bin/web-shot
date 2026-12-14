@@ -84,8 +84,9 @@ URL, so relative links and #anchors work, and nothing is written to disk.
 stderr says so.
 
 The browser is Playwright's Chromium. When the cached browser is not the build
-this Playwright wants, the newest cached Chromium is used instead, so no
-download is needed; with none cached it prints the install command.
+this Playwright wants, the newest cached Chromium (in ~/.cache/ms-playwright, or
+~/Library/Caches/ms-playwright on macOS) is used instead, so no download is
+needed; with none cached it prints the install command.
 
 Exit status: 0; 1 when the page doesn't load or an action fails, with one line
 saying which, after what came before it is printed; 2 for a bad argument or no
@@ -670,14 +671,24 @@ def save_montage(path, tiles, columns):
     sheet.save(path)
 
 
+# Playwright's cache, and the browser's path in a chromium-N folder there: Linux's,
+# then macOS's (chrome-mac or chrome-mac-arm64, with an app bundle of either name).
+CHROMIUM_CACHES = (
+    (Path(".cache/ms-playwright"), "chrome-linux*/chrome"),
+    (Path("Library/Caches/ms-playwright"), "chrome-mac*/*.app/Contents/MacOS/*"),
+)
+
+
 def cached_chromium():
     """The newest Chromium in Playwright's cache, or None."""
-    cache = Path.home() / ".cache" / "ms-playwright"
-    found = sorted(
-        cache.glob("chromium-*/chrome-linux*/chrome"),
-        key=lambda p: int(p.parts[-3].split("-")[1]),
-    )
-    return found[-1] if found else None
+    found = []
+    for folder, inside in CHROMIUM_CACHES:
+        cache = Path.home() / folder
+        for browser in cache.glob(f"chromium-*/{inside}"):
+            revision = browser.relative_to(cache).parts[0].split("-", 1)[1]
+            if revision.isdigit():
+                found.append((int(revision), browser))
+    return max(found)[1] if found else None
 
 
 def launch(playwright):

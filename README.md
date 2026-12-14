@@ -36,7 +36,10 @@ convention's home for them, and `GLOBAL_CLAUDE.md` to `~/.claude/CLAUDE.md`
 and `~/.agents/AGENTS.md`, so one file serves whichever convention a tool reads.
 Links, not copies, so an edit here is live straight away and `git pull` is the
 whole update story. A tool whose first line runs `uv run --script` needs uv on
-`PATH`, which finds or fetches a Python 3.12 or later for it.
+`PATH`, which finds or fetches a Python 3.12 or later for it; the others run
+on the `python3` on `PATH`, which must be 3.11 or later. The install ends with
+a warning line when `~/.local/bin` isn't on `PATH` or that `python3` is
+missing or older, and installs anyway.
 
 It also sets the user-scope Claude Code settings in `install.py`'s
 `SETTINGS_VALUES`, such as loading a repo's `AGENTS.md` alongside the
@@ -173,7 +176,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   blocks turn the staged text into the part to commit. It refuses a path with no
   index entry of its own, an unmerged one, a symlink or submodule, and one marked
   skip-worktree or assume-unchanged.
-  After writing, it warns on stderr about a shell script (`bash -n`, `sh -n`) or
+  After writing, it warns on stderr about a shell script (`bash -n`, `sh -n`, or
+  `dash -n` where there is a dash, since macOS's sh is bash) or
   Python file that parsed before the edit and doesn't now, such as a `'` inside
   `"${x:+...}"`; the edit stays, and it exits 0.
   `apply-edits -h` shows the format.
@@ -284,7 +288,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   In both modes each run of CMD goes through a copy of own-pids, made at the
   start, in a PID namespace of its own, so a mutant that signals every process it
   sees (a negated check of which to kill) can't kill the user's agent sessions.
-  Without passwordless sudo it refuses, exit 2, unless `--unisolated`;
+  Without Linux and passwordless sudo it refuses, exit 2, unless `--unisolated`
+  (on macOS, the only way it runs);
   `$MUTATE_CHECK_OWN_PIDS` names a stand-in for own-pids in the tests. It refuses
   a CMD that runs heavy, which can't see other sessions' jobs from inside: run
   `heavy -- mutate-check ...`; a heavy run deeper, from a script or `make`, refuses
@@ -301,7 +306,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$OWN_PIDS_GRACE` seconds (5) later the namespace is killed. `own-pids --check`
   says whether this machine can make one. CMD gets `OWN_PIDS=1`, and heavy
   refuses its shared queue when it sees it. Exits with CMD's status, or 125 when
-  no namespace was made. mutate-check runs every mutant through it.
+  no namespace was made, as on any system but Linux, where it says so before
+  calling sudo. mutate-check runs every mutant through it.
 - **conflicts**: `conflicts FILE` lists a file's conflict hunks, numbered, with
   each side and its marker label; `conflicts FILE N SIDE` (or `all SIDE`)
   resolves them as `ours`, `theirs`, `both` or `base`, and the triples repeat,
@@ -386,7 +392,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   Wayland), clicks and types into it, and saves screenshots. For checking a
   desktop app's UI from a sandbox with no screen. `gui-shot -h` lists the
   actions. Prints the apt command if Xvfb, xdotool, ImageMagick or weston is
-  missing.
+  missing. Linux only: elsewhere it says so and exits 3.
 
 - **new-egui-app**: starts a Rust egui desktop app for GNOME on Wayland
   from `templates/egui-app`: glow renderer, app id matched to the `.desktop`
@@ -476,7 +482,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   through `HTTPS_PROXY` (or `https_proxy`). Codex's login comes from the
   driver's `CODEX_HOME` (`~/.codex`). A tmux command that doesn't return within
   `DRIVE_AGENT_TMUX_LIMIT` seconds fails the run, and SIGUSR1 prints where each
-  thread is. Needs tmux, passwordless sudo, bwrap and iptables.
+  thread is. Needs tmux, passwordless sudo, bwrap and iptables; off Linux it
+  runs only with `DRIVE_AGENT_ISOLATION=none`, the agent as you, unisolated.
 - **pre-commit-run**: runs the pre-commit framework from a repo's pre-commit
   hook. A person sees its output as it runs; an agent (`AI_AGENT` set) sees it
   only on a failure, and every refusal ends with `COMMIT REFUSED`. It refuses
@@ -583,7 +590,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$CHECK_SECONDS_EXIT` (76) instead, and runs again as heavy runs a
   `--few-seconds` job: at once beside the lane's holder, niced, on quiet cores,
   else from the queue's front.
-- **heavy**: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
+- **heavy**<a id="heavy"></a>: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
   cores are quiet. Every session on the VM shares two lanes, each running one
   job at a time at full priority, first come first served: `heavy --long` jobs
   on the last quarter of the cores, normal ones on the rest while a long job
@@ -713,9 +720,10 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   match, overall and of each process; `--callers REGEX` their nearest named
   callers. `profile-top record [--rate HZ] [-o FILE] -- CMD` records one command
   with samply and prints the same summary, the profile in a new file in `$TMPDIR`
-  unless `-o`. It needs samply on `PATH` (sandbox-setup installs it) and
-  `kernel.perf_event_paranoid` at 1 or less, which it checks (from
-  `$PROFILE_TOP_PARANOID` instead, for tests).
+  unless `-o`. It needs samply on `PATH` (sandbox-setup installs it; elsewhere,
+  `cargo install samply`) and, on Linux, `kernel.perf_event_paranoid` at 1 or
+  less, which it checks where the setting exists (from `$PROFILE_TOP_PARANOID`
+  instead, for tests).
 - **issue-todo**: a GitHub issue's task-list items across its body and every
   comment (`issue-todo show N`), which `gh issue view` splits between two
   commands, and ticking one where it lives (`issue-todo tick N MATCH --note
@@ -788,14 +796,17 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   OLD `moved`, `stayed`, `split` or `missing`, by whether what it names, globs
   and `{a,b}` included, is now under NEW, still under OLD, under both (a folder
   whose notes moved and downloads stayed) or neither. `--count` prints only the
-  count lines. For the tests, `$PATH_REFS_ROOT` stands in for the workspace
-  root, and `$HOME` for where `--links` looks.
+  count lines. The workspace root is the folder that holds the llm-toolbox
+  checkout the tool lives in; `$PATH_REFS_ROOT` stands in for it, as the
+  tests' own folder, and `$HOME` for where `--links` looks.
 - **edit-script-gate**: a Claude Code hook, which `install.py` registers, that
   refuses a Bash command running inline Python (a heredoc or `-c`) whose code
   reads a file, `.replace()`s text and writes that same file back, and points
   to `apply-edits`. Only the Python's own code counts, and pattern-based edits
   (`re.sub`, `sed`) pass. So do edits of files that are all provably under
-  `/tmp/` (scratch copies, an agent's scratchpad): a literal path, `Path()` of
+  `/tmp/` (scratch copies, an agent's scratchpad), compared after resolving
+  links, so macOS's `/private/tmp/` counts and a link in `/tmp/` to a file
+  elsewhere doesn't: a literal path, `Path()` of
   one, or `sys.argv[i]` from the command line, directly or through a name
   bound once; a shell variable counts when it's set once, before the python
   command, to a plain value.
@@ -907,8 +918,10 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   -i`, `perl -i`, a `>` or `>>` redirection, `tee`, apply-edits), into the main
   tree of a repo with an agent check, it adds a note for the agent: the change
   stays there uncommitted, so leave it, tell the user, and carry on in a
-  worktree. Ignored files, `.git/` and the states agent-commit-gate lets a
-  commit through in get none. It never blocks.
+  worktree. A link into a main tree, such as `~/.claude/CLAUDE.md`, counts by
+  the file it points to, and the note names both. Ignored files, `.git/` and
+  the states agent-commit-gate lets a commit through in get none. It never
+  blocks.
 - **repo-docs-hint**: a Claude Code hook, which `install.py` registers. Claude
   Code loads CLAUDE.md and AGENTS.md for the session's own folder only; when a
   call works in another of the workspace's repos or its worktree (Read, Edit,
@@ -1236,9 +1249,11 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
 - **yt-transcript**: prints a YouTube video's captions, or the ones around
   the URL's timestamp (90 seconds before, 60 after, by default), each line
   prefixed with its clock time. For finding what a video said at a moment
-  someone bookmarked. Caches each transcript in `claudedev/cache/yt-transcript/`
-  (`$YT_TRANSCRIPT_CACHE` overrides), and exits 3 when YouTube refuses the
-  request (it blocks IPs that fetch a lot), so callers can retry later.
+  someone bookmarked. Caches each transcript in `claudedev/cache/yt-transcript/`,
+  or `~/.cache/yt-transcript/` on a machine without the workspace's `cache/`
+  (`$YT_TRANSCRIPT_CACHE` overrides), exits 3 when YouTube refuses the
+  request (it blocks IPs that fetch a lot), so callers can retry later, and 4
+  when it can't write the cache.
 
 - **gh**: a shim that `install.py` puts ahead of GitHub's gh on PATH. gh caches
   API responses (`gh api --cache`) and serves a cached `401` ("Bad
@@ -1402,6 +1417,60 @@ There is no macOS here. To see a change fail or pass there, push it as a topic
 branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,
 wait for the run with `gh-ci-wait <PR>`, and read the failures it prints, or every
 result in the run's junit artifact (`gh run download RUN -n junit-macos`).
+
+#### Using the toolbox on a Mac
+
+Set these up before `python3 install.py`, which warns about the first two but
+installs anyway:
+
+- Python 3.11 or later as `python3`, first on the `PATH` Claude Code starts
+  with, since its hooks inherit that `PATH`. macOS's own `/usr/bin/python3` is
+  3.9, too old for most tools: `brew install python`.
+- `~/.local/bin` on `PATH`, where the tools are linked:
+  `export PATH="$HOME/.local/bin:$PATH"` in `~/.zprofile`.
+- `brew install uv ripgrep gh tmux`. The git hooks and every tool whose first
+  line runs `uv run --script` need uv; path-refs and build-state (which /build
+  runs) need ripgrep, the GitHub tools gh, drive-agent tmux.
+- `gh auth login`: in the sandbox a proxy signs gh's and git's requests to
+  GitHub, and a Mac has none.
+- For web-shot, Playwright's Chromium:
+  `uv run --with playwright==1.64.1 playwright install chromium`, the command
+  web-shot prints when it finds none.
+
+Claude Code started from the Dock or Spotlight gets launchd's `PATH`,
+`/usr/bin:/bin`, so its hooks find macOS's 3.9 `python3` and no `~/.local/bin`
+unless `PATH` is set where Claude Code starts (start it from a shell that has
+it). install.py checks only its own shell's `PATH`.
+
+`GLOBAL_CLAUDE.md`, which install.py links as `~/.claude/CLAUDE.md`, names the
+sandbox's paths and tools (`/home/carver/code/claudedev`, `bgrun`, `heavy`'s
+queue rules): read it before your agents follow it on a Mac.
+
+What works only on Linux, and says so when run elsewhere:
+
+- own-pids, since PID namespaces are Linux's. mutate-check then runs only with
+  `--unisolated`, where a mutant that signals every process it sees reaches all
+  of yours.
+- gui-shot, whose headless displays are Xvfb and weston.
+- drive-agent's isolation: set `DRIVE_AGENT_ISOLATION=none`, which runs the agent
+  as you. Its `--harness claude` doesn't run on a Mac at all: macOS keeps
+  Claude Code's login in the Keychain, which drive-agent doesn't read.
+- the egui template's `install-desktop.sh`, a freedesktop launcher.
+
+machine-speed doesn't work on a Mac, since its probe runs pinned to one core and
+macOS can't pin a process; nor does the `todone` skill, tied to the sandbox.
+heavy does, with the differences [its entry](#heavy) gives.
+
+Known gaps:
+
+- The weekly skills-news cron job runs through `bash -lc`, which reads
+  `~/.bash_profile` and not zsh's files: export the mail credentials it reads
+  from the environment there.
+- macOS's `patch` can't reverse a patch that deletes a file. A patch in
+  `skill-patches/` that deletes one would, once applied, read as a CONFLICT to
+  `install.py` (and `--update`) and `skill-patch apply`, which then exit 1, and
+  skills-news would report its skill as not holding the patch. No patch there
+  deletes a file today.
 
 ## Guidelines
 

@@ -1034,8 +1034,8 @@ the owner's):
   while they still print as lines. Session transcripts (`*.jsonl`) are skipped as
   files nobody wrote by hand: one sweep listed another repo's.
 
-The workspace root is the folder that holds the repo's main tree, not path-refs'
-hard-coded default, so it holds on any machine with the workspace's layout.
+The workspace root is the folder that holds the repo's main tree, so it holds on
+any machine with the workspace's layout.
 
 ### Rejected: `wt-ship --check CMD` (removed in 03bc4c8)
 
@@ -1532,7 +1532,9 @@ FILE` run what a gate refused, since no gate reads inside it.
 
 They go in the session's scratchpad, the folder named like the transcript's, else the
 only one holding the session's id, under Claude Code's temp root (`CLAUDE_CODE_TMPDIR`,
-else `TMPDIR`, `TMP`, `TEMP`, `/tmp`). That layout is Claude Code's and undocumented,
+else the first of `TMPDIR`, `TMP`, `TEMP` when it holds `claude-<uid>/`, else `/tmp`:
+the docs give `/tmp` as the default on macOS, which always sets `TMPDIR`, and Node's
+`os.tmpdir()` on Linux). That layout is Claude Code's and undocumented,
 which ruled it out as web-shot's default (above); here a save that finds no folder
 saves nothing and the refusal reads as before, so nothing depends on it. A command may
 hold a secret typed inline, as its transcript does; the files are 600 in 700 folders.

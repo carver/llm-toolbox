@@ -178,3 +178,27 @@ def test_an_early_reader_only_in_the_work_tree_passes(repo):
     result = hook(repo)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_lint_skips_a_staged_symlink_to_a_file_outside_the_commit(
+    repo, tmp_path_factory
+):
+    target = tmp_path_factory.mktemp("outside") / "bad.sh"
+    target.write_text(EARLY_READER)
+    (repo / "link.sh").symlink_to(target)
+    stage(repo, "x = 1\n")
+
+    result = hook(repo)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_staged_symlink_to_a_staged_script_is_linted_once(repo):
+    stage(repo, EARLY_READER, "tags.sh")
+    (repo / "link.sh").symlink_to("tags.sh")
+    stage(repo, "x = 1\n")
+
+    result = hook(repo)
+
+    assert result.returncode != 0
+    assert result.stdout.count("`grep -qx main`") == 1, result.stdout

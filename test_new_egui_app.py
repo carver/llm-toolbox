@@ -99,6 +99,33 @@ def test_names_line_up(made: Path) -> None:
     assert "sky-lantern.desktop" in install
 
 
+def test_the_launcher_install_says_it_is_linux_only_elsewhere(
+    made: Path, tmp_path: Path
+) -> None:
+    """A fake uname says Darwin; cargo, if it ran, would leave a mark."""
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (fake / "uname").write_text("#!/bin/sh\necho Darwin\n")
+    (fake / "cargo").write_text(f'#!/bin/sh\ntouch "{tmp_path}/cargo-ran"\n')
+    for tool in ("uname", "cargo"):
+        (fake / tool).chmod(0o755)
+    env = os.environ | {"PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+
+    result = subprocess.run(
+        ["sh", str(made / "scripts/install-desktop.sh")],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
+    assert "Linux only" in result.stderr
+    assert not (tmp_path / "cargo-ran").exists()
+
+
 def test_title_defaults_from_the_name(tmp_path: Path) -> None:
     target = tmp_path / "tide_clock"
     assert run(target).returncode == 0

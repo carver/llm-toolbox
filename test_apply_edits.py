@@ -1105,7 +1105,8 @@ def git(repo: Path, *args: str, stdin: str | None = None) -> str:
 @pytest.fixture(scope="module")
 def committed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A repo whose one commit holds src/a.py and notes.md, made once: each test copies
-    it."""
+    it. No auto maintenance, whose detached `git maintenance run` makes and removes
+    .git/objects/maintenance.lock while a test's copytree copies."""
     repo = sources(tmp_path_factory.mktemp("committed"))
     git(repo, "init", "-q")
     git(repo, "add", ".")
@@ -1115,6 +1116,8 @@ def committed(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "user.name=t",
         "-c",
         "user.email=t@example.com",
+        "-c",
+        "maintenance.auto=false",
         "commit",
         "-qm",
         "a",
@@ -1491,6 +1494,25 @@ def test_a_bash_array_breaks_only_an_sh_script(
     )
     assert result.returncode == 0, result.stderr
     assert ("no longer parses" in result.stderr) == warns
+
+
+def test_an_sh_script_is_checked_with_dash_where_there_is_one(tmp_path: Path) -> None:
+    """macOS's sh is bash, which parses what a POSIX sh refuses, and macOS ships
+    dash: a fake dash first on PATH refuses the new line, so the warning is its."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "dash").write_text(
+        "#!/bin/sh\ngrep -q REFUSE && { echo 'dash: 1: refused' >&2; exit 2; }\nexit 0\n"
+    )
+    (fake / "dash").chmod(0o755)
+    (tmp_path / "s").write_text("#!/bin/sh\necho hi\n")
+    result = apply(
+        tmp_path,
+        "--- s\n<<<<<<< SEARCH\necho hi\n=======\necho REFUSE\n>>>>>>> REPLACE\n",
+        env=os.environ | {"PATH": f"{fake}:{os.environ['PATH']}"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "s no longer parses: 1: refused" in result.stderr
 
 
 def test_an_env_dash_s_shebang_is_checked_with_its_shell(tmp_path: Path) -> None:

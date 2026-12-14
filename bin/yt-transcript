@@ -20,12 +20,13 @@ usually comes before it.
 
 Transcripts are cached in $YT_TRANSCRIPT_CACHE (default
 /home/carver/code/claudedev/cache/yt-transcript, on the host disk so it
-survives a sandbox recreate), one file per video, so asking again, or for another
-moment, doesn't touch YouTube. --refresh fetches anew.
+survives a sandbox recreate, or ~/.cache/yt-transcript on a machine without
+/home/carver/code/claudedev/cache), one file per video, so asking again, or for
+another moment, doesn't touch YouTube. --refresh fetches anew.
 
 Exit status: 0 success, 1 the video has no transcript to fetch (reason on
 stderr), 2 usage error, 3 YouTube refused or failed the request, e.g. it is
-blocking this IP: try again later.
+blocking this IP: try again later, 4 the cache folder can't be written.
 
 Examples:
     yt-transcript 'https://m.youtube.com/watch?v=LlgiOCmFG_w&t=1238'
@@ -40,7 +41,7 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-FAILED, USAGE, LATER = 1, 2, 3
+FAILED, USAGE, LATER, UNWRITABLE = 1, 2, 3, 4
 # The library's errors that mean the video itself has no transcript to give.
 # Any other failure (a block, a network error, a page it can't parse) may pass.
 NO_TRANSCRIPT = {
@@ -155,8 +156,18 @@ def download(video_id: str) -> list[Segment]:
     return [(s.start, s.text) for s in transcript]
 
 
+class CacheUnwritable(Exception):
+    pass
+
+
 def cache_dir() -> Path:
-    return Path(os.environ.get("YT_TRANSCRIPT_CACHE") or DEFAULT_CACHE)
+    """$YT_TRANSCRIPT_CACHE, else DEFAULT_CACHE where its parent exists, else
+    ~/.cache/yt-transcript, as paper picks its cache."""
+    if env := os.environ.get("YT_TRANSCRIPT_CACHE"):
+        return Path(env)
+    if DEFAULT_CACHE.parent.is_dir():
+        return DEFAULT_CACHE
+    return Path.home() / ".cache" / "yt-transcript"
 
 
 def fetch(video_id: str, refresh: bool = False) -> list[Segment]:
@@ -167,11 +178,18 @@ def fetch(video_id: str, refresh: bool = False) -> list[Segment]:
             (start, text)
             for start, text in json.loads(path.read_text(encoding="utf-8"))
         ]
+    try:
+        # Before the download, so a cache it can't write costs no request.
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise CacheUnwritable(e) from e
     segments = download(video_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(segments, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(segments, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        raise CacheUnwritable(e) from e
     return segments
 
 
@@ -228,6 +246,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return LATER
+    except CacheUnwritable as e:
+        print(
+            f"yt-transcript: can't write the cache ({e}); set YT_TRANSCRIPT_CACHE"
+            " to a folder you can write",
+            file=sys.stderr,
+        )
+        return UNWRITABLE
     at = args.at if args.at is not None else stamp
     for segment in window(segments, at, args.before, args.after):
         print(format_segment(segment))

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only
+
 SCRIPT = Path(__file__).resolve().parent / "bin" / "mutate-check"
 OWN_PIDS = SCRIPT.parent / "own-pids"
 # A stand-in for own-pids that passes the command on: most tests here are about
@@ -1939,6 +1941,22 @@ def test_with_no_namespace_it_refuses_and_runs_nothing(
     assert "--unisolated" in result.stderr
     assert not (project / "ran").exists()
     assert (project / "calc.py").read_text() == LABEL
+
+
+@macos_only("own-pids' refusal off Linux")
+def test_off_linux_the_refusal_says_only_unisolated_runs_and_its_risk(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MUTATE_CHECK_OWN_PIDS")
+    (project / "calc.py").write_text(LABEL)
+
+    result = check(project, BREAK, "touch", "ran")
+
+    assert result.returncode == 2
+    assert "PID namespaces are Linux only" in result.stderr
+    assert "kills all of yours" in result.stderr
+    assert "--unisolated" in result.stderr
+    assert not (project / "ran").exists()
 
 
 @pytest.mark.parametrize("diff", [False, True])

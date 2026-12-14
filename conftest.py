@@ -95,7 +95,8 @@ def linux_only(reason):
 
 def macos_only(reason):
     """A mark that skips the test on any platform but macOS: for a test of the `ps`
-    and `lsof` the process tools read there, in place of Linux's /proc."""
+    and `lsof` the process tools read there, in place of Linux's /proc, or of a
+    tool's "Linux only" refusal."""
     return pytest.mark.skipif(
         running_platform() != "darwin", reason=f"macOS only: {reason}"
     )

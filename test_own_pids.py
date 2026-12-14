@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import linux_only
+from conftest import linux_only, macos_only
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "own-pids"
 NO_NAMESPACE = 125
@@ -263,6 +263,7 @@ def refusing_sudo(tmp_path: Path) -> dict[str, str]:
     return os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(temp)}
 
 
+@linux_only("on macOS it stops before sudo, as the next test checks")
 @pytest.mark.parametrize("args", [("--", "touch", "ran"), ("--check",)])
 def test_without_sudo_it_says_no_namespace_was_made(
     refusing_sudo: dict[str, str], tmp_path: Path, args: tuple[str, ...]
@@ -276,6 +277,21 @@ def test_without_sudo_it_says_no_namespace_was_made(
     ]
     assert not (tmp_path / "ran").exists()
     assert list((tmp_path / "temp").iterdir()) == [], "it left the environment's file"
+
+
+@macos_only("the guard for systems without PID namespaces")
+@pytest.mark.parametrize("args", [("--", "touch", "ran"), ("--check",)])
+def test_off_linux_it_says_so_before_calling_sudo(
+    refusing_sudo: dict[str, str], tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    result = own_pids(*args, env=refusing_sudo, cwd=tmp_path)
+
+    assert result.returncode == NO_NAMESPACE
+    assert result.stderr.splitlines() == [
+        "own-pids: no PID namespace: PID namespaces are Linux only"
+    ]
+    assert not (tmp_path / "ran").exists()
+    assert list((tmp_path / "temp").iterdir()) == []
 
 
 def test_without_a_command_it_prints_usage() -> None:

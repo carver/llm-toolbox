@@ -118,9 +118,7 @@ def record(folder, pid, host=None):
     """Write the lock's holder record for process pid, as on host (this one by
     default)."""
     since = datetime.now().astimezone().isoformat(timespec="seconds")
-    holder = fifo.Holder(
-        "s-other", since, host or socket.gethostname(), str(pid), fifo.started(pid)
-    )
+    holder = holder_of(pid, fifo.started(pid), since, host)
     (folder / ".lock.holder").write_text(holder.line())
 
 
@@ -303,11 +301,10 @@ def sleeper():
     proc.wait()
 
 
-def holder_of(pid, start):
-    """A holder on this host naming process pid with start."""
-    return fifo.Holder(
-        "s-other", "2026-12-13T00:00:00+00:00", socket.gethostname(), str(pid), start
-    )
+def holder_of(pid, start, since="2026-12-13T00:00:00+00:00", host=None):
+    """Another session's holder naming process pid with start, on host (this one by
+    default)."""
+    return fifo.Holder("s-other", since, host or socket.gethostname(), str(pid), start)
 
 
 def test_a_running_process_has_a_one_word_start_and_its_holder_stays(sleeper):

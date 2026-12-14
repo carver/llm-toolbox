@@ -1174,6 +1174,79 @@ def test_a_sharer_says_its_cores_are_not_pinned_where_they_cant_be(
     assert ("(not pinned)" in said[0]) == (not pins), said[0]
 
 
+def share_beside_a_long_holder(tmp_path, env, background, script, sharer_cores, log):
+    """Where jobs aren't pinned (script), a --long holder whose history says 1 core
+    on the long lane's quarter, the machine 40% busy, and a --share --long waiter
+    whose history says sharer_cores: (holder, sharer, their processes)."""
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    holder, sharer = job_report(tmp_path, "holder"), job_report(tmp_path, "sharer")
+    learn(env, holder, 1)
+    learn(env, sharer, sharer_cores)
+    h = background("--long", "--", *holder[0], script=script)
+    wait_until(holder[1].exists, "the holder to start")
+    set_busy(Path(env["HEAVY_BUSY"]), "0.4")
+    s = background(
+        "--long",
+        "--share",
+        "--",
+        *sharer[0],
+        script=script,
+        HEAVY_SHARE_SECONDS="600",  # history alone
+        stderr=log,
+    )
+    return holder, sharer, (h, s)
+
+
+def test_where_jobs_arent_pinned_a_sharer_fits_beside_the_machines_load(
+    box, background, sharing, unpinnable
+):
+    """The machine's 40% of its cores, and a sharer of 30% more, fit in its 75%,
+    though on the holder's quarter alone 40% and 30% of the machine would not; its
+    cargo jobs are the room left in that 75%, at most the quarter's cores."""
+    tmp_path, _, env = box
+    log = tmp_path / "sharer.err"
+    holder, sharer, procs = share_beside_a_long_holder(
+        tmp_path, env, background, unpinnable, 0.3 * len(CPUS), log
+    )
+
+    wait_until(sharer[1].exists, "the waiter to share the lane")
+    holder[2].touch()
+    sharer[2].touch()
+    for proc in procs:
+        status, _, err = finish(proc)
+        assert status == 0, err
+
+    shared, machine = report(sharer[1]), len(CPUS)
+    assert shared["nice"] == max(BASE_NICE, 10), log.read_text()
+    room = max(1, math.floor(0.75 * machine - 0.4 * machine))
+    assert shared["jobs"] == str(min(machine // 4, room)), log.read_text()
+
+
+def test_where_jobs_arent_pinned_a_sharer_that_doesnt_fit_names_the_machines_cores(
+    box, background, sharing, unpinnable
+):
+    tmp_path, _, env = box
+    log = tmp_path / "sharer.err"
+    holder, sharer, procs = share_beside_a_long_holder(
+        tmp_path, env, background, unpinnable, 0.5 * len(CPUS), log
+    )
+
+    wait_until(has_text(log, "don't fit"), "the waiter to say it doesn't fit")
+    holder[2].touch()
+    sharer[2].touch()
+    for proc in procs:
+        finish(proc)
+
+    said = next(line for line in log.read_text().splitlines() if "don't fit" in line)
+    machine = len(CPUS)
+    assert said == (
+        f"heavy: its usual {0.5 * machine:.1f} cores don't fit beside the machine's"
+        f" {0.4 * machine:.1f} of {machine}; it can share the lane at nice 10 once"
+        " the machine's cores average under 30% busy for 600 s."
+    ), said
+
+
 def test_a_waiter_whose_history_doesnt_fit_waits_for_the_holder(
     box, background, sharing
 ):

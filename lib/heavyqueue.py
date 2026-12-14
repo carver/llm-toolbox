@@ -1008,8 +1008,10 @@ class Bid:
     def fit(self, seen, holder_cpus, key, history):
         """Whether the command known as key fits beside the holder, by both jobs'
         history and the watch's recent samples, or else by the holder's cores
-        idling. The lines say why not for this waiter's own command."""
-        count = len(holder_cpus)
+        idling: the cores watched_cores reads, every core where jobs aren't pinned,
+        which the lines name. The lines say why not for this waiter's own command."""
+        count = len(watched_cores(holder_cpus))
+        whose = "the holder's" if cores.pinnable() else "the machine's"
         mine = history.usual(key)
         theirs = history.usual(fields(seen.held).get("key"))
         recent = self.watch.mean(knob("HEAVY_QUIET_SECONDS", 10))
@@ -1023,7 +1025,7 @@ class Bid:
         if idle is not None and idle < SHARE_IDLE:
             return Verdict(idle * count)
         later = (
-            f"it can share the lane at nice {SHARE_NICE} once the holder's cores"
+            f"it can share the lane at nice {SHARE_NICE} once {whose} cores"
             f" average under {SHARE_IDLE:.0%} busy for {idle_for:g} s"
         )
         if mine is None or theirs is None:
@@ -1031,7 +1033,7 @@ class Bid:
             later = f"no passing run of {whose} yet, so {later}"
         if known:
             line = (
-                f"heavy: its usual {mine:.1f} cores don't fit beside the holder's"
+                f"heavy: its usual {mine:.1f} cores don't fit beside {whose}"
                 f" {load:.1f} of {count}; {later}."
             )
             return Verdict(None, "fit", line)
@@ -1071,7 +1073,7 @@ class Bid:
                 return None
             allowed = lane_cores(self.lane, self.cpus)
             cpus = [cpu for cpu in holder_cpus if cpu in allowed] or allowed
-            room = math.floor(SHARE_FIT * len(holder_cpus) - load)
+            room = math.floor(SHARE_FIT * len(watched_cores(holder_cpus)) - load)
             jobs = max(1, min(len(cpus), room))
             text = stamped(self.text) + f"cores={span(cpus)}\njobs={jobs}\n"
             if not fifo.take(self.folder / "share", text, self.folder):

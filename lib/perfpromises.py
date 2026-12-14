@@ -19,7 +19,8 @@ repo's file and llm-toolbox's, appends the run to each matching promise's log, a
 returns a one-line note when the run took twice its promise or more. A run counts
 toward the promise when its status is in `counts` or a signal stopped it (at least its
 elapsed time), it didn't run beside a holder (--share), and other work used at most
-LOAD_SHARE of its cores meanwhile; the rest are logged and left out. Its time is the
+LOAD_SHARE of its cores (every core, where jobs aren't pinned) meanwhile; the rest are
+logged and left out. Its time is the
 monotonic time from the job's start to its end, never its wait in the queue, and it
 counts at that time times the machine's speed factor as it ended (the newest probe
 of the last few minutes whose factor is known, lib/machinespeed.py), at most 1
@@ -65,6 +66,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
+import cores
 import tomllib
 
 FILE = "perf-promises.toml"
@@ -393,7 +395,7 @@ def judge_job(job, folder, command, how, signum, tally):
     used = tally.end()
     share = None
     if used.other is not None and used.seconds > 0:
-        share = used.other / (used.seconds * max(1, len(job.cpus)))
+        share = used.other / (used.seconds * max(1, len(tally.watched)))
     ran = Ran(
         folder,
         words,
@@ -437,9 +439,9 @@ def judge_job(job, folder, command, how, signum, tally):
     if load == "share":
         note += ", but it shared a lane (--share), so it doesn't count"
     elif load != "-":
-        note += (
-            f", but other work used {ran.load:.0%} of its cores, so it doesn't count"
-        )
+        # The cores whose busy time was read: every core where jobs aren't pinned.
+        whose = "its cores" if cores.pinnable() else "the machine's cores"
+        note += f", but other work used {ran.load:.0%} of {whose}, so it doesn't count"
     elif slowness_explains(promise, ran.seconds, ran.speed):
         note += ", so it doesn't count"
     return note + ": perf-promises status"

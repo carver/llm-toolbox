@@ -1009,6 +1009,80 @@ def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
     assert said == (0 if pins else 1), shown.stdout
 
 
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_status_reads_a_lanes_share_as_the_machines(
+    box, unpinnable, system
+):
+    _, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+
+    shown = heavy(env, "status", script=script)
+
+    assert shown.returncode == 0, shown.stderr
+    lane_line = shown.stdout.splitlines()[0]
+    assert lane_line.endswith("the machine 0% busy" if not pinned else ": 0% busy")
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_waiter_names_the_machines_cores(
+    box, background, unpinnable, system
+):
+    """A long job's lane is the last quarter of the cores; unpinned, it waits for the
+    whole machine to go quiet, and its line says so."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    set_busy(busy, "0.9")
+    log = tmp_path / "err"
+
+    job = background("--long", "--", "true", script=script, stderr=log)
+    wait_until(has_text(log, "waiting for quiet cores"), "the busy reading")
+    job.kill()
+    finish(job)
+
+    watched = heavyqueue.split(CPUS)[1] if pinned else CPUS
+    assert f"waiting for quiet cores: {cores.span(watched)} are 90% busy" in (
+        log.read_text()
+    ), log.read_text()
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_few_seconds_job_names_the_machines_cores(
+    box, background, unpinnable, system
+):
+    """While a long job holds its quarter, the normal lane is the rest; a
+    --few-seconds job there, unpinned, waits for the whole machine to go quiet."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    long_cmd, long_started, long_release = blocker(tmp_path, "long")
+    normal_cmd, normal_started, normal_release = blocker(tmp_path, "normal")
+    holders = [background("--long", "--", *long_cmd)]
+    wait_until(long_started.exists, "the long job to start")
+    holders.append(background("--", *normal_cmd))
+    wait_until(normal_started.exists, "the normal job to start")
+    set_busy(busy, "0.9")
+    log = tmp_path / "err"
+
+    quick = background("--few-seconds", "--", "true", script=script, stderr=log)
+    wait_until(has_text(log, "averaged"), "the few-seconds job's reading")
+    quick.kill()
+    long_release.touch()
+    normal_release.touch()
+    for proc in (quick, *holders):
+        finish(proc)
+
+    watched = heavyqueue.split(CPUS)[0] if pinned else CPUS
+    assert f"heavy: cores {cores.span(watched)} averaged 90% busy over" in (
+        log.read_text()
+    ), log.read_text()
+
+
 def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
     _, _, env = box
 
@@ -1100,6 +1174,8 @@ CPUS = sorted(cores.allowed())
 # What a job's report shows for its cores and its OOM score, where the system has them.
 PINNED = CPUS if cores.pinnable() else None
 OOM_FIRST = 1000 if Path("/proc/self/oom_score_adj").exists() else None
+# Whose busy time an --alone job's line reads: the machine's where jobs aren't pinned.
+WHOSE = "its cores" if cores.pinnable() else "the machine's cores"
 BASE_NICE = os.nice(0)
 
 
@@ -1158,6 +1234,79 @@ def test_a_sharer_says_its_cores_are_not_pinned_where_they_cant_be(
     said = [line for line in err.splitlines() if "sharing the normal lane" in line]
     assert len(said) == 1, err
     assert ("(not pinned)" in said[0]) == (not pins), said[0]
+
+
+def share_beside_a_long_holder(tmp_path, env, background, script, sharer_cores, log):
+    """Where jobs aren't pinned (script), a --long holder whose history says 1 core
+    on the long lane's quarter, the machine 40% busy, and a --share --long waiter
+    whose history says sharer_cores: (holder, sharer, their processes)."""
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    holder, sharer = job_report(tmp_path, "holder"), job_report(tmp_path, "sharer")
+    learn(env, holder, 1)
+    learn(env, sharer, sharer_cores)
+    h = background("--long", "--", *holder[0], script=script)
+    wait_until(holder[1].exists, "the holder to start")
+    set_busy(Path(env["HEAVY_BUSY"]), "0.4")
+    s = background(
+        "--long",
+        "--share",
+        "--",
+        *sharer[0],
+        script=script,
+        HEAVY_SHARE_SECONDS="600",  # history alone
+        stderr=log,
+    )
+    return holder, sharer, (h, s)
+
+
+def test_where_jobs_arent_pinned_a_sharer_fits_beside_the_machines_load(
+    box, background, sharing, unpinnable
+):
+    """The machine's 40% of its cores, and a sharer of 30% more, fit in its 75%,
+    though on the holder's quarter alone 40% and 30% of the machine would not; its
+    cargo jobs are the room left in that 75%, at most the quarter's cores."""
+    tmp_path, _, env = box
+    log = tmp_path / "sharer.err"
+    holder, sharer, procs = share_beside_a_long_holder(
+        tmp_path, env, background, unpinnable, 0.3 * len(CPUS), log
+    )
+
+    wait_until(sharer[1].exists, "the waiter to share the lane")
+    holder[2].touch()
+    sharer[2].touch()
+    for proc in procs:
+        status, _, err = finish(proc)
+        assert status == 0, err
+
+    shared, machine = report(sharer[1]), len(CPUS)
+    assert shared["nice"] == max(BASE_NICE, 10), log.read_text()
+    room = max(1, math.floor(0.75 * machine - 0.4 * machine))
+    assert shared["jobs"] == str(min(machine // 4, room)), log.read_text()
+
+
+def test_where_jobs_arent_pinned_a_sharer_that_doesnt_fit_names_the_machines_cores(
+    box, background, sharing, unpinnable
+):
+    tmp_path, _, env = box
+    log = tmp_path / "sharer.err"
+    holder, sharer, procs = share_beside_a_long_holder(
+        tmp_path, env, background, unpinnable, 0.5 * len(CPUS), log
+    )
+
+    wait_until(has_text(log, "don't fit"), "the waiter to say it doesn't fit")
+    holder[2].touch()
+    sharer[2].touch()
+    for proc in procs:
+        finish(proc)
+
+    said = next(line for line in log.read_text().splitlines() if "don't fit" in line)
+    machine = len(CPUS)
+    assert said == (
+        f"heavy: its usual {0.5 * machine:.1f} cores don't fit beside the machine's"
+        f" {0.4 * machine:.1f} of {machine}; it can share the lane at nice 10 once"
+        " the machine's cores average under 30% busy for 600 s."
+    ), said
 
 
 def test_a_waiter_whose_history_doesnt_fit_waits_for_the_holder(
@@ -2618,7 +2767,7 @@ def outside(box):
 def test_an_alone_job_says_how_much_outside_work_shared_its_cores(outside):
     done = outside(4200, "--alone")
     assert done.returncode == 0, done.stderr
-    assert "other work used 42.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 42.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "the timing may be off; run it again." in done.stderr
     seconds, own, other, *_ = outside.report.read_text().split()
     assert (float(own), float(other)) == (0.0, 42.0)
@@ -2627,7 +2776,7 @@ def test_an_alone_job_says_how_much_outside_work_shared_its_cores(outside):
 
 def test_an_alone_job_on_quiet_cores_hears_no_warning(outside):
     done = outside(0, "--alone")
-    assert "other work used 0.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 0.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "may be off" not in done.stderr
 
 
@@ -2635,6 +2784,74 @@ def test_the_warning_waits_for_the_threshold(outside):
     done = outside(4200, "--alone", HEAVY_ALONE_OUTSIDE="1e9")
     assert "other work used 42.0 CPU-seconds" in done.stderr
     assert "may be off" not in done.stderr
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_an_alone_jobs_outside_work_is_the_machines(
+    outside, unpinnable, system
+):
+    """A long job's quarter leaves out the first core, where the outside work ran:
+    a pinned job's cores saw none of it, but an unpinned job runs on any core, so
+    all of it counts, and the line says whose cores it read."""
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    split = heavyqueue.split(sorted(cores.allowed())) is not None
+
+    done = outside(4200, "--long", "--alone", script=script)
+
+    assert done.returncode == 0, done.stderr
+    _, _, other, *_ = outside.report.read_text().split()
+    assert float(other) == (0.0 if pinned and split else 42.0), done.stderr
+    whose = "its cores" if pinned else "the machine's cores"
+    assert f"CPU-seconds of {whose}, " in done.stderr, done.stderr
+
+
+def test_where_jobs_arent_pinned_the_steal_share_is_of_the_machines_cores(
+    tmp_path, monkeypatch
+):
+    """The host stole a second on every core while a long job ran: unpinned, it read
+    every core's steal, so the share is of every core's time, not its quarter's."""
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    stat, sccache = tmp_path / "stat", tmp_path / "sccache"
+    stat.write_text("".join(f"cpu{cpu} 0 0 0 1000 0 0 0 0\n" for cpu in CPUS))
+    sccache.write_text("0\n")
+    monkeypatch.setenv("HEAVY_STAT", str(stat))
+    monkeypatch.setenv("HEAVY_SCCACHE_CPU", str(sccache))
+    monkeypatch.setattr(cores, "pinnable", lambda: False)
+
+    tally = heavyqueue.Tally(heavyqueue.split(CPUS)[1])
+    stat.write_text("".join(f"cpu{cpu} 0 0 0 1000 0 0 0 100\n" for cpu in CPUS))
+    used = tally.end()
+
+    assert used.steal == pytest.approx(len(CPUS))
+    assert tally.steal_share * used.seconds == pytest.approx(1.0)
+
+
+def test_where_jobs_arent_pinned_a_lanes_busy_share_is_the_machines(monkeypatch):
+    """Two snapshots a poll apart in which only the first core was busy: a lane
+    without it reads quiet where jobs are pinned, and as busy as the machine where
+    they aren't."""
+    cpus = sorted(cores.allowed())
+    before = "".join(f"cpu{cpu} 0 0 0 0\n" for cpu in cpus)
+    # 100 ticks a core: the first all busy, the rest idle.
+    after = "".join(
+        f"cpu{cpu} 100 0 0 0\n" if cpu == cpus[0] else f"cpu{cpu} 0 0 0 100\n"
+        for cpu in cpus
+    )
+    snapshots = iter([before, after] * 2)
+    monkeypatch.setattr(cores, "snapshot", lambda _path=None: next(snapshots))
+    monkeypatch.setenv("HEAVY_POLL", "0")
+    monkeypatch.delenv("HEAVY_BUSY")
+    others = cpus[1:] or cpus
+
+    monkeypatch.setattr(cores, "pinnable", lambda: True)
+    pinned = heavyqueue.busy_now(others)
+    monkeypatch.setattr(cores, "pinnable", lambda: False)
+    unpinned = heavyqueue.busy_now(others)
+
+    assert pinned == pytest.approx(1.0 if others == cpus else 0.0)
+    assert unpinned == pytest.approx(1 / len(cpus))
 
 
 def test_a_job_not_run_alone_says_nothing_of_outside_work(outside):
@@ -2655,7 +2872,7 @@ def test_a_report_file_it_cannot_write_is_named_and_the_job_still_passes(
 def test_the_jobs_own_cpu_is_not_counted_as_other_work(outside):
     # 1000 cores for a run of at least 0.2 s is 200 CPU-seconds, past the 42 busy.
     done = outside(4200, "--alone", HEAVY_CORES_USED="1000", HEAVY_ALONE_SLEEP="0.2")
-    assert "other work used 0.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 0.0 CPU-seconds of {WHOSE}" in done.stderr
 
 
 def test_a_failed_alone_job_still_reports_and_keeps_its_exit_status(outside):
@@ -2666,7 +2883,7 @@ def test_a_failed_alone_job_still_reports_and_keeps_its_exit_status(outside):
 
 def test_the_sccache_servers_cpu_counts_as_the_jobs_own(outside):
     done = outside(4200, "--alone", HEAVY_SCCACHE_AFTER="40")
-    assert "other work used 2.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 2.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "40.0 more went to the sccache server" in done.stderr
 
 
@@ -2774,8 +2991,11 @@ def test_an_alone_job_with_no_usual_speed_yet_says_none(outside):
     assert outside.report.read_text().split()[3:] == ["-", "-"]
 
 
-def test_an_alone_job_names_the_time_the_host_stole(box):
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_an_alone_job_names_the_time_the_host_stole(box, unpinnable, system):
     tmp_path, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
     stat, after = tmp_path / "stat", tmp_path / "stat.after"
     stat.write_text(proc_stat(0))
     first = min(cores.allowed())
@@ -2798,9 +3018,11 @@ def test_an_alone_job_names_the_time_the_host_stole(box):
         HEAVY_STAT=str(stat),
         HEAVY_SCCACHE_CPU=str(sccache),
         HEAVY_CORES_USED="0",
+        script=script,
     )
 
-    assert "the host stole 5.0 s of its cores' time." in done.stderr
+    whose = "its cores'" if pinned else "the machine's cores'"
+    assert f"the host stole 5.0 s of {whose} time." in done.stderr, done.stderr
 
 
 # The record of the jobs heavy ran, and `heavy history`.

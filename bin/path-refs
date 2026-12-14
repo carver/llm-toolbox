@@ -4,7 +4,8 @@
   path-refs [--links] [--count | --all] PATH...
   path-refs [--links] [--count | --all] --moved OLD NEW [--moved OLD NEW ...]
 
-PATH is a file or folder of the workspace, /home/carver/code/claudedev: absolute, or
+PATH is a file or folder of the workspace, the folder that holds the llm-toolbox
+checkout this tool lives in (/home/carver/code/claudedev here): absolute, or
 relative to the workspace root whatever the current folder (cache/r-shared-model,
 keep/claude-memory/x.md). It needn't exist. Each reference to PATH or anything under
 it is listed, in any of these forms, in prose, backticks, quotes, links or code:
@@ -78,8 +79,9 @@ Example, moving a folder from cache/ to keep/:
   path-refs --links --moved cache/methods-3.1 keep/methods-3.1
 
 Environment:
-  PATH_REFS_ROOT  the workspace root. Default: /home/carver/code/claudedev (the
-                  tests point it at a folder of their own)
+  PATH_REFS_ROOT  the workspace root. Default: the folder holding the llm-toolbox
+                  checkout, found from this tool's real path (the tests point it
+                  at a folder of their own)
   HOME            where --links looks for symlinks
 
 Exit status: 0 references found; 1 none; 2 usage error, such as a PATH outside the
@@ -98,7 +100,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_ROOT = "/home/carver/code/claudedev"
+# bin/path-refs in the checkout, which sits in the workspace root.
+DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = "(workspace)"
 HOME_GROUP = "~"
 CRONTAB = "crontab"

@@ -788,8 +788,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   OLD `moved`, `stayed`, `split` or `missing`, by whether what it names, globs
   and `{a,b}` included, is now under NEW, still under OLD, under both (a folder
   whose notes moved and downloads stayed) or neither. `--count` prints only the
-  count lines. For the tests, `$PATH_REFS_ROOT` stands in for the workspace
-  root, and `$HOME` for where `--links` looks.
+  count lines. The workspace root is the folder that holds the llm-toolbox
+  checkout the tool lives in; `$PATH_REFS_ROOT` stands in for it, as the
+  tests' own folder, and `$HOME` for where `--links` looks.
 - **edit-script-gate**: a Claude Code hook, which `install.py` registers, that
   refuses a Bash command running inline Python (a heredoc or `-c`) whose code
   reads a file, `.replace()`s text and writes that same file back, and points

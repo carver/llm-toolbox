@@ -411,6 +411,32 @@ def test_a_root_that_is_not_a_folder_is_a_usage_error(ws, tmp_path):
     assert "PATH_REFS_ROOT" in result.stderr
 
 
+def test_the_default_root_is_the_folder_holding_the_toolbox_checkout(ws):
+    """Without PATH_REFS_ROOT, the root is found from the tool's real location, run
+    through a link as install.py links it: the folder that holds llm-toolbox."""
+    tool = ws.root / "llm-toolbox" / "bin" / "path-refs"
+    tool.parent.mkdir(parents=True)
+    tool.write_bytes(SCRIPT.read_bytes())
+    tool.chmod(0o755)
+    link = ws.home / ".local" / "bin" / "path-refs"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(tool)
+    ws.write("alpha/README.md", "See cache/proj/x.\n")
+    env = {k: v for k, v in os.environ.items() if k != "PATH_REFS_ROOT"}
+
+    result = subprocess.run(
+        [str(link), "cache/proj"],
+        cwd=ws.home,
+        env={**env, "HOME": str(ws.home)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "alpha: 1\n  alpha/README.md:1: cache/proj/x\ntotal: 1\n"
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
 def test_an_error_from_rg_exits_3_after_the_hits_it_found(ws):
     ws.write("alpha/a.md", "cache/proj/x\n")

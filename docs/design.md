@@ -1034,8 +1034,8 @@ the owner's):
   while they still print as lines. Session transcripts (`*.jsonl`) are skipped as
   files nobody wrote by hand: one sweep listed another repo's.
 
-The workspace root is the folder that holds the repo's main tree, not path-refs'
-hard-coded default, so it holds on any machine with the workspace's layout.
+The workspace root is the folder that holds the repo's main tree, so it holds on
+any machine with the workspace's layout.
 
 ### Rejected: `wt-ship --check CMD` (removed in 03bc4c8)
 

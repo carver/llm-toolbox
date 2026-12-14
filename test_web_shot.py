@@ -26,6 +26,51 @@ needs_chromium = pytest.mark.skipif(
 )
 
 
+def fake_browser(path: Path) -> Path:
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    return path
+
+
+def test_the_newest_cached_chromium_is_found_in_linuxs_layout(monkeypatch, tmp_path):
+    cache = tmp_path / ".cache" / "ms-playwright"
+    fake_browser(cache / "chromium-999" / "chrome-linux" / "chrome")
+    newest = fake_browser(cache / "chromium-1248" / "chrome-linux64" / "chrome")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert web_shot.cached_chromium() == newest
+
+
+def test_the_newest_cached_chromium_is_found_in_macoss_layout(monkeypatch, tmp_path):
+    """As `playwright install chromium` left it on GitHub's macos-latest."""
+    cache = tmp_path / "Library" / "Caches" / "ms-playwright"
+    app = "Google Chrome for Testing"
+    fake_browser(
+        cache
+        / "chromium-999"
+        / "chrome-mac"
+        / "Chromium.app"
+        / "Contents"
+        / "MacOS"
+        / "Chromium"
+    )
+    newest = fake_browser(
+        cache
+        / "chromium-1248"
+        / "chrome-mac-arm64"
+        / f"{app}.app"
+        / "Contents"
+        / "MacOS"
+        / app
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert web_shot.cached_chromium() == newest
+
+
+def test_no_cached_chromium_is_none(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert web_shot.cached_chromium() is None
+
+
 class Request:
     def __init__(self, resource_type="fetch"):
         self.resource_type = resource_type

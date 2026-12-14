@@ -390,9 +390,11 @@ class Outside:
             )
             return
         average = other / seconds if seconds > 0 else 0.0
+        # The cores whose busy time was read: every core where jobs aren't pinned.
+        whose = "its cores" if cores.pinnable() else "the machine's cores"
         line = (
             f"heavy: while this --alone job ran ({seconds:.1f} s), other work used"
-            f" {other:.1f} CPU-seconds of its cores, {average:.2f} cores on average."
+            f" {other:.1f} CPU-seconds of {whose}, {average:.2f} cores on average."
         )
         if compiles > 0:
             line += (
@@ -400,7 +402,7 @@ class Outside:
                 " job's, though other sessions' compiles go there too."
             )
         if used.steal:
-            line += f" Meanwhile the host stole {used.steal:.1f} s of its cores' time."
+            line += f" Meanwhile the host stole {used.steal:.1f} s of {whose}' time."
         if average > self.limit:
             line += (
                 f" That's more than {self.limit:g} cores: the timing may be off;"

@@ -2730,7 +2730,7 @@ def test_where_jobs_arent_pinned_an_alone_jobs_outside_work_is_the_machines(
 ):
     """A long job's quarter leaves out the first core, where the outside work ran:
     a pinned job's cores saw none of it, but an unpinned job runs on any core, so
-    all of it counts."""
+    all of it counts, and the line says whose cores it read."""
     script = unpinnable if system == "unpinnable" else SCRIPT
     pinned = system == "this" and cores.pinnable()
     split = heavyqueue.split(sorted(cores.allowed())) is not None
@@ -2740,6 +2740,8 @@ def test_where_jobs_arent_pinned_an_alone_jobs_outside_work_is_the_machines(
     assert done.returncode == 0, done.stderr
     _, _, other, *_ = outside.report.read_text().split()
     assert float(other) == (0.0 if pinned and split else 42.0), done.stderr
+    whose = "its cores" if pinned else "the machine's cores"
+    assert f"CPU-seconds of {whose}, " in done.stderr, done.stderr
 
 
 def test_where_jobs_arent_pinned_a_lanes_busy_share_is_the_machines(monkeypatch):
@@ -2905,8 +2907,11 @@ def test_an_alone_job_with_no_usual_speed_yet_says_none(outside):
     assert outside.report.read_text().split()[3:] == ["-", "-"]
 
 
-def test_an_alone_job_names_the_time_the_host_stole(box):
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_an_alone_job_names_the_time_the_host_stole(box, unpinnable, system):
     tmp_path, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
     stat, after = tmp_path / "stat", tmp_path / "stat.after"
     stat.write_text(proc_stat(0))
     first = min(cores.allowed())
@@ -2929,9 +2934,11 @@ def test_an_alone_job_names_the_time_the_host_stole(box):
         HEAVY_STAT=str(stat),
         HEAVY_SCCACHE_CPU=str(sccache),
         HEAVY_CORES_USED="0",
+        script=script,
     )
 
-    assert "the host stole 5.0 s of its cores' time." in done.stderr
+    whose = "its cores'" if pinned else "the machine's cores'"
+    assert f"the host stole 5.0 s of {whose} time." in done.stderr, done.stderr
 
 
 # The record of the jobs heavy ran, and `heavy history`.

@@ -7,6 +7,8 @@ with one `# Why: ...` line per layer of edits, oldest first, which `patch`
 skips as leading garbage.
 """
 
+from __future__ import annotations  # install.py imports this, on an old python3 too
+
 import difflib
 import importlib.util
 import io

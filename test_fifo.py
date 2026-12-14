@@ -21,12 +21,12 @@ import procinfo
 # Take the lock in each folder argv[1] names (os.pathsep between them), one inside the
 # other, as argv[2], log it in argv[3], and hold them until the file <name>.release
 # appears beside the log; "raw" as argv[4] takes a bare flock instead, as a fifo that
-# leaves no record of its holder would. A thread that blocks the terminal's stop
-# signals, so none is ever delivered to it, creates <name>.pending beside the log once
-# one waits, blocked, for the process: no system shows another process's pending
-# signals everywhere (macOS's ps prints 0).
+# leaves no record of its holder would. While it holds them, it creates <name>.pending
+# beside the log once a terminal's stop signal waits, blocked, for it: no system shows
+# another process's pending signals everywhere (macOS's ps prints 0), and macOS keeps
+# one for a thread that blocks it, so only that thread sees it pending.
 HELPER = f"""
-import fcntl, os, signal, sys, threading, time
+import fcntl, os, signal, sys, time
 from contextlib import ExitStack
 from pathlib import Path
 sys.path.insert(0, {str(ROOT / "lib")!r})
@@ -37,20 +37,12 @@ name, log = sys.argv[2], Path(sys.argv[3])
 release = log.parent / f"{{name}}.release"
 
 
-def watch():
-    signal.pthread_sigmask(signal.SIG_BLOCK, fifo.TERMINAL_STOPS)
-    while not signal.sigpending() & fifo.TERMINAL_STOPS:
-        time.sleep(0.01)
-    (log.parent / f"{{name}}.pending").touch()
-
-
-threading.Thread(target=watch, daemon=True).start()
-
-
 def hold():
     with log.open("a") as out:
         out.write(f"{{name}} got\\n")
     while not release.exists():
+        if signal.sigpending() & fifo.TERMINAL_STOPS:
+            (log.parent / f"{{name}}.pending").touch()
         time.sleep(0.01)
     with log.open("a") as out:
         out.write(f"{{name}} releasing\\n")
@@ -245,18 +237,19 @@ def test_a_terminal_stop_waits_while_an_outer_lock_is_held_too(tmp_path, helpers
     lane.mkdir()
     start("lane", folders=[lane])
     wait_until(lambda: "lane got" in lines(log), "the lane's lock to be held")
-    (tmp_path / "both.release").touch()
     both, err = start("both", folders=[queue, lane], env={"FIFO_LOCK_SECONDS": "0.1"})
     # Holding the outer lock, it waits for the lane's, napping between tries.
     wait_until(lambda: "waiting" in err.read_text(), "it to wait for the lane's lock")
     os.kill(both.pid, signal.SIGTSTP)
+    # A stop the nap let through would stop it at once, before it takes the lane's.
+    (tmp_path / "lane.release").touch()
     wait_until(
         lambda: stopped(both.pid) or pending(tmp_path, "both"),
         "the stop to land",
     )
     assert not stopped(both.pid), "stopped while it held the outer lock"
 
-    (tmp_path / "lane.release").touch()
+    (tmp_path / "both.release").touch()
     (tmp_path / "next.release").touch()
     wait_until(lambda: "both releasing" in lines(log), "it to take both locks")
     start("next")

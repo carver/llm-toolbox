@@ -399,8 +399,10 @@ def test_the_pr_hint_comes_with_the_third_job_not_the_second(box, background):
     wait_until(started.exists, "a to start")
     second = background("--", "true", session="s-second")
     wait_until(lambda: len(entries(tmp_path)) == 1, "the second to queue")
-    third = background("--", "true", session="s-third")
-    wait_until(lambda: len(entries(tmp_path)) == 2, "the third to queue")
+    log = tmp_path / "third.err"
+    third = background("--", "true", session="s-third", stderr=log)
+    # Its first look, which a's end mustn't come before: on macOS a look takes a ps.
+    wait_until(has_text(log, "waiting"), "the third to wait")
     release.touch()
 
     results = {
@@ -409,8 +411,8 @@ def test_the_pr_hint_comes_with_the_third_job_not_the_second(box, background):
     }
     assert all(status == 0 for status, _, _ in results.values()), results
     assert "PR" not in results["second"][2]
-    hint = [ln for ln in results["third"][2].splitlines() if "PR" in ln]
-    assert len(hint) == 1 and "never main" in hint[0], results["third"][2]
+    hint = [ln for ln in log.read_text().splitlines() if "PR" in ln]
+    assert len(hint) == 1 and "never main" in hint[0], log.read_text()
 
 
 def test_a_head_stalled_on_busy_cores_hints_at_a_pr_once(box, background):

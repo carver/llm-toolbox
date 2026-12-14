@@ -276,11 +276,13 @@ else:
     os.makedirs(sessions, exist_ok=True)
     transcript = os.path.join(sessions, "rollout-" + session + ".jsonl")
     notify = [json.loads(a.split("=", 1)[1]) for a in args if a.startswith("notify=")]
-    def message(role, t):
-        write({"type": "response_item", "payload": {
+    def said(role, t):
+        return {"type": "response_item", "payload": {
             "type": "message", "role": role,
             "content": [{"type": "input_text" if role == "user" else "output_text",
-                         "text": t}]}})
+                         "text": t}]}}
+    def message(role, t):
+        write(said(role, t))
     def write(*records):
         with open(transcript, "a") as f:
             for rec in records:
@@ -292,19 +294,29 @@ else:
         message("user", line)
         message("assistant", "Before I go on, one question.")
         call_id = "call_" + uuid.uuid4().hex
-        write({"type": "response_item", "payload": {
-                   "type": "function_call", "name": "request_user_input_async",
-                   "call_id": call_id, "arguments": json.dumps({"questions": [
-                       {"title": "Which color do you prefer?",
-                        "options": ["Red", "Blue"]}]})}},
-              {"type": "response_item", "payload": {
-                   "type": "function_call_output", "call_id": call_id,
-                   "output": '{"accepted":true}'}})
-        print("Which color do you prefer?\n- Red\n- Blue", flush=True)
-        message("assistant", "I'll work on meanwhile.")
+        asked = [{"type": "response_item", "payload": {
+                      "type": "function_call", "name": "request_user_input_async",
+                      "call_id": call_id, "arguments": json.dumps({"questions": [
+                          {"title": "Which color do you prefer?",
+                           "options": ["Red", "Blue"]}]})}},
+                 {"type": "response_item", "payload": {
+                      "type": "function_call_output", "call_id": call_id,
+                      "output": '{"accepted":true}'}},
+                 said("assistant", "I'll work on meanwhile.")]
+        question = "Which color do you prefer?\n- Red\n- Blue"
         if line == "asyncend":
+            # The question and the turn's end in one append: a poll between two
+            # would read the turn as asking, not ended.
             text = "Tell me when you've chosen."
-        elif line == "asyncdie":
+            write(*asked, said("assistant", text), completed(text))
+            print(question, flush=True)
+            print(text)
+            notify_end(line, text)
+            print("❯ ", end="", flush=True)
+            return
+        write(*asked)
+        print(question, flush=True)
+        if line == "asyncdie":
             given = sys.stdin.readline().strip()
             message("user", given)
             subprocess.run([*notify[0], json.dumps({"input-messages": [given],
@@ -320,9 +332,13 @@ else:
         print(text)
         turn_end(line, text)
         print("❯ ", end="", flush=True)
+    def completed(text):
+        return {"type": "event_msg", "payload": {"type": "task_complete",
+                                                 "last_agent_message": text}}
     def turn_end(line, text):
-        write({"type": "event_msg", "payload": {"type": "task_complete",
-                                                "last_agent_message": text}})
+        write(completed(text))
+        notify_end(line, text)
+    def notify_end(line, text):
         # Codex also notifies for the side thread that names the session.
         title = {"input-messages": ["Generate a concise, single-line task title"],
                  "last-assistant-message": "Title"}

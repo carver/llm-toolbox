@@ -601,7 +601,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   seconds, or at the first quiet sample when it arrived to a free lane; then
   CMD runs in the foreground with the terminal, pinned to those cores
   (`CARGO_BUILD_JOBS` to match; on macOS, which can't pin, by
-  `CARGO_BUILD_JOBS` alone), and heavy exits with its status. With
+  `CARGO_BUILD_JOBS` alone, and there how busy a lane's cores are is read as
+  the whole machine's), and heavy exits with its status. With
   `--share`, a job can start beside a lane's holder at nice 10: the first such
   waiter whose usual cores fit beside the holder's in three quarters of the
   cores, or any once the holder's cores have averaged under 30% busy for
@@ -1423,6 +1424,13 @@ lane's cores and keeps to its share by `CARGO_BUILD_JOBS` alone, which `heavy
 status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
 to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
 There is no speed probe, so no `--alone` line names the machine's speed.
+heavy measures a Mac through Mach, in place of `/proc`: each core's CPU ticks
+and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Since a
+job runs on any core, every busy share it reads for a lane is the whole
+machine's, performance and efficiency cores alike. macOS counts no OOM kills
+and `ps` gives no reaped children's CPU time, so a failed job never hears of
+the OOM killer, and the compiles of an sccache server already running count as
+other work, not the job's.
 
 heavy's queue and wt-ship's landing flag tell a holder that ended from a live one
 by its PID and start time, which on macOS come from `ps` (`lib/procinfo.py`): one

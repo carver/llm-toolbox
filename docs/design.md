@@ -364,6 +364,80 @@ time, now go through `lib/procinfo.py`.
   its own pseudo-terminal, which holds what was typed until it's read, and now runs
   inside own-pids too.
 
+### On macOS, heavy measures the machine through Mach, and a lane's share is the machine's (2026-12-14)
+
+heavy decides when a job starts from how busy cores are, how much memory is free and
+the load average, all read from /proc. The tests' stand-in files hid that on macOS:
+the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
+
+- Per-core ticks come from Mach's `host_processor_info` (`PROCESSOR_CPU_LOAD_INFO`),
+  through ctypes in `lib/mach.py`, and `lib/cores.py` writes them as `/proc/stat`'s
+  `cpuN user nice system idle`, so `counters`, `load` and `busy` are one code for both
+  systems. The system decides, as for pinning: `/proc/stat` where it exists, Mach
+  elsewhere; a path given explicitly (`HEAVY_STAT`) is always read as a file. The
+  array the call returns is freed with `vm_deallocate`, since heavy samples for as
+  long as it waits. Rejected: psutil (tools are stdlib-only) and a `top` or `iostat`
+  per sample (heavy samples every `HEAVY_POLL` seconds while it waits).
+- Checked on GitHub's macos-latest runner (Apple M1, virtual, 3 cores), since the
+  ctypes call was written from memory of the headers and a wrong signature crashes
+  the interpreter rather than raising: a temporary probe workflow printed the raw
+  ticks, in the order user, system, idle, nice, beside `top -l 2`. Over top's own run
+  they read 50.9% user, 31.9% system, 17.2% idle, where top's second sample said
+  53.59%, 30.53% and 15.86%. Each core gained 106 or 107 ticks across a one-second
+  sleep and the calls around it, so the tick is 1/100 s, `SC_CLK_TCK`, which
+  `busy_seconds` divides by. A call took 22 microseconds, a snapshot 26, so a sample
+  (two snapshots a poll apart) costs about 50 microseconds. The same probe found the
+  runner 77 to 82% busy with nothing of ours running; a real `heavy -- true` there
+  waited about three minutes for a one-second sample under half busy.
+- The counters are 32-bit, so they wrap: at 100 ticks a second after 497 days of one
+  state on one core. A wrap between two reads makes that counter's difference
+  negative, a share far past 100% or below 0. `cores.Carried` keeps each counter's
+  gains modulo 2**32 between reads in a process, so a sample across a wrap reads the
+  ticks that passed; a counter that steps back by less than half the range gains
+  nothing (no time passed), never a huge share. Every pair heavy compares is read by
+  one process.
+- Where jobs aren't pinned (`cores.pinnable()` false), a job in a lane runs on any
+  core, so how busy the lane's cores are answers nothing. `heavyqueue.watched_cores`
+  gives every core there, and `busy_now` and `busy_seconds` read through it, so the
+  quiet check, a sharer's watch on its holder, a `--few-seconds` job's lull, an
+  `--alone` job's outside work and perf promises' load share take the machine's. The
+  lane arithmetic, the cores a job is told it has through `CARGO_BUILD_JOBS`, is
+  unchanged. The waiting lines name the cores read, and `heavy status` says
+  `the machine 77% busy`. A known coarseness: a real Mac has performance and
+  efficiency cores, which `host_processor_info` lists alike, so heavy reads a busy
+  efficiency core as it reads a busy performance core.
+- Free memory without `/proc/meminfo` is `host_statistics64`'s free, inactive and
+  purgeable pages times `host_page_size`, chosen over `vm_stat` because heavy asks at
+  every poll while a waiter may share or run outside the queue, and a call took 4
+  microseconds where `vm_stat` would be a process each time. The kernel's free count
+  holds the speculative pages `vm_stat` prints apart (`Pages free` is free less
+  speculative), so this is `vm_stat`'s free + inactive + speculative + purgeable: on
+  the runner 3291054080 bytes against `vm_stat`'s (3846 + 187013 + 7774 + 1875) pages
+  of 16384 bytes, 3285123072, read a moment later. The runner has about 3 GiB free of
+  7, under the 4 GiB a sharer needs, so nothing shares there.
+- The load average for `heavy waits --until-quiet` is `os.getloadavg()` without
+  `/proc/loadavg`.
+- Left as the code took them: the out-of-memory count (`/proc/vmstat`), which macOS
+  doesn't keep, so it is unknown and a failed job never hears of the OOM killer; and
+  sccache's CPU time, which globs `/proc` and so finds none. Apple's `ps -S` was to
+  sum reaped children's CPU time into their parent, but on the runner a Python that
+  had reaped 4 s of children read `0:00.14` with and without it, so the compilers a
+  running sccache server reaped would be missing anyway. A job's compiles on such a
+  server count as other work there.
+- The other /proc reads in heavy's files are reached only on Linux or already
+  guarded: the speed probe's (`machinespeed.moment` and `taken`, only where cores can
+  be pinned), `machinespeed.machine`'s `/proc/meminfo` (its memory reads `?`; the
+  probe file it names is never written on macOS), `lower_priority`'s
+  `/proc/self/oom_score_adj` (its OSError suppressed), heavyjobs' boot time
+  (`sysctl kern.boottime`) and agent-commit-gate's parent lookup (`ps`).
+- Tests: the source's own tests run on both systems with no stand-in (every core
+  named, counters never going down, `SC_CLK_TCK` ticks a second and a spinning
+  child's CPU time among the busy ticks), and so do the real-heavy tests in
+  test_heavy.py, which unset every stand-in and run `heavy -- CMD`, `--few-seconds`,
+  `--alone`, `status`, `waits --until-quiet` and a waiter behind a holder. A runner
+  that stays busy past a test's deadline can't be made to start a job, so such a test
+  passes only if heavy was then waiting on cores it read at least half busy.
+
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 
 heavy let one more job start beside a holder that left cores idle, on the same cores

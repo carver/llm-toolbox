@@ -3896,3 +3896,112 @@ def test_in_an_own_pids_namespace_a_queue_of_its_own_still_works(box):
 
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "ran").exists()
+
+
+# Real heavy, with none of the stand-ins for the system's reads (HEAVY_BUSY,
+# HEAVY_STAT, HEAVY_MEMINFO, HEAVY_VMSTAT, HEAVY_LOADAVG, HEAVY_SCCACHE_CPU): on Linux
+# they read /proc, on macOS Mach and getloadavg(3). The machine may stay busy past any
+# deadline, so a job that hasn't started by then must at least be waiting on cores it
+# read as busy.
+
+STAND_INS = (
+    "HEAVY_BUSY",
+    "HEAVY_STAT",
+    "HEAVY_MEMINFO",
+    "HEAVY_VMSTAT",
+    "HEAVY_LOADAVG",
+    "HEAVY_SCCACHE_CPU",
+)
+
+
+@pytest.fixture
+def measuring(box):
+    """box's queue, with heavy reading the system: samples a tenth of a second long,
+    10 ticks a core, and a head that starts at its first quiet one."""
+    tmp_path, _, env = box
+    for name in STAND_INS:
+        env.pop(name, None)
+    env |= {"HEAVY_POLL": "0.1", "HEAVY_QUIET_SECONDS": "0"}
+    return tmp_path, env
+
+
+def ran_or_waits_on_busy_cores(job, log, what):
+    """job's (status, stdout) once it ends; or None, when the machine kept its cores
+    busy past wait_or_warn's deadline, after checking heavy said so with a share it
+    read: a reading under half busy would have started it."""
+    if wait_or_warn(lambda: job.poll() is not None, what, 60):
+        out, _ = job.communicate(timeout=30)
+        return job.returncode, out
+    shares = re.findall(r"are (\d+)% busy", log.read_text())
+    assert shares and all(50 <= int(share) <= 100 for share in shares), log.read_text()
+    return None
+
+
+def test_with_no_stand_in_heavy_runs_a_command_and_says_nothing_more(
+    measuring, background
+):
+    """Nothing about pinning, memory or OOM kills: only, while the cores are busy,
+    that it waits for them."""
+    tmp_path, _ = measuring
+    log = tmp_path / "err"
+
+    job = background("--", "sh", "-c", "echo ran", stderr=log)
+    done = ran_or_waits_on_busy_cores(job, log, "heavy never ran the job")
+
+    if done is not None:
+        assert done == (0, "ran\n"), log.read_text()
+        lines = log.read_text().splitlines()
+        assert all("waiting for quiet cores" in line for line in lines), lines
+
+
+def test_with_no_stand_in_a_few_seconds_job_runs(measuring, background):
+    tmp_path, _ = measuring
+    log = tmp_path / "err"
+
+    job = background("--few-seconds", "--", "true", stderr=log)
+    done = ran_or_waits_on_busy_cores(job, log, "heavy never ran the job")
+
+    assert done is None or done[0] == 0, log.read_text()
+
+
+def test_with_no_stand_in_a_waiter_starts_once_the_holder_ends(measuring, background):
+    tmp_path, _ = measuring
+    command, started, release = blocker(tmp_path, "a")
+    log = tmp_path / "err"
+
+    holder = background("--", *command, stderr=tmp_path / "holder.err")
+    if not wait_or_warn(started.exists, "the holder never started", 60):
+        return
+    waiter = background("--", "sh", "-c", "echo b", stderr=log)
+    wait_until(lambda: len(entries(tmp_path)) == 1, "the waiter to queue")
+    release.touch()
+    done = ran_or_waits_on_busy_cores(waiter, log, "the waiter never ran")
+
+    assert finish(holder)[0] == 0
+    assert done is None or done == (0, "b\n"), log.read_text()
+
+
+def test_with_no_stand_in_status_reads_how_busy_each_lane_is(measuring):
+    _, env = measuring
+
+    shown = heavy(env, "status")
+
+    assert shown.returncode == 0, shown.stderr
+    first = shown.stdout.splitlines()[0]
+    share = re.fullmatch(r"normal lane, cores \S+: (?:the machine )?(\d+)% busy", first)
+    assert share and 0 <= int(share[1]) <= 100, shown.stdout
+
+
+def test_with_no_stand_in_an_alone_job_reads_its_cores_outside_work(measuring):
+    """Busy time in seconds, from the system's ticks: never more than every core
+    could give over the run."""
+    _, env = measuring
+
+    began = time.monotonic()
+    done = heavy(env, "--alone", "--", "true", HEAVY_CORES_USED="0")
+    seconds = time.monotonic() - began
+
+    assert done.returncode == 0, done.stderr
+    other = re.search(r"other work used ([\d.]+) CPU-seconds", done.stderr)
+    assert other, done.stderr
+    assert 0 <= float(other[1]) <= seconds * os.cpu_count() * 1.1, done.stderr

@@ -41,11 +41,12 @@ HOLDER = ".lock.holder"  # the lock's holder's record, beside the lock
 FIRST_NAP, LAST_NAP = 0.001, 0.05  # seconds between tries for a held lock
 
 
-def status(pid):
-    """Process pid's procinfo.Status, None when there is no such process, "" when it
-    can't be read (a /proc that hides other users', a ps that failed). A pid not
-    written as plain decimal digits (`abc`, `012`, other scripts' digits) names no
-    process, as when fifo read /proc/PID/stat, which has no such folder."""
+def known_status(pid):
+    """What fifo knows of process pid: its procinfo.Status, None when there is no such
+    process, "" when it can't be read (a /proc that hides other users', a ps that
+    failed), where procinfo.status raises. A pid not written as plain decimal digits
+    (`abc`, `012`, other scripts' digits) names no process, as when fifo read
+    /proc/PID/stat, which has no such folder."""
     text = str(pid)
     if not (text.isascii() and text.isdigit()) or text != str(int(text)):
         return None
@@ -59,7 +60,7 @@ def started(pid):
     """When process pid started (procinfo's Status.start, one word); None when there
     is no such process or it has ended (a zombie its parent hasn't reaped), "" when
     it can't be read."""
-    now = status(pid)
+    now = known_status(pid)
     if not now:
         return now
     return None if now.state == procinfo.ZOMBIE else now.start
@@ -68,7 +69,7 @@ def started(pid):
 def stopped(pid):
     """Whether process pid is stopped, as SIGSTOP or Ctrl-Z leaves it; False when it
     can't be read."""
-    now = status(pid)
+    now = known_status(pid)
     return bool(now) and now.state == procinfo.STOPPED
 
 

@@ -590,7 +590,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$CHECK_SECONDS_EXIT` (76) instead, and runs again as heavy runs a
   `--few-seconds` job: at once beside the lane's holder, niced, on quiet cores,
   else from the queue's front.
-- **heavy**: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
+- **heavy**<a id="heavy"></a>: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
   cores are quiet. Every session on the VM shares two lanes, each running one
   job at a time at full priority, first come first served: `heavy --long` jobs
   on the last quarter of the cores, normal ones on the rest while a long job
@@ -1417,6 +1417,60 @@ There is no macOS here. To see a change fail or pass there, push it as a topic
 branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,
 wait for the run with `gh-ci-wait <PR>`, and read the failures it prints, or every
 result in the run's junit artifact (`gh run download RUN -n junit-macos`).
+
+#### Using the toolbox on a Mac
+
+Set these up before `python3 install.py`, which warns about the first two but
+installs anyway:
+
+- Python 3.11 or later as `python3`, first on the `PATH` Claude Code starts
+  with, since its hooks inherit that `PATH`. macOS's own `/usr/bin/python3` is
+  3.9, too old for most tools: `brew install python`.
+- `~/.local/bin` on `PATH`, where the tools are linked:
+  `export PATH="$HOME/.local/bin:$PATH"` in `~/.zprofile`.
+- `brew install uv ripgrep gh tmux`. The git hooks and every tool whose first
+  line runs `uv run --script` need uv; path-refs and build-state (which /build
+  runs) need ripgrep, the GitHub tools gh, drive-agent tmux.
+- `gh auth login`: in the sandbox a proxy signs gh's and git's requests to
+  GitHub, and a Mac has none.
+- For web-shot, Playwright's Chromium:
+  `uv run --with playwright==1.64.1 playwright install chromium`, the command
+  web-shot prints when it finds none.
+
+Claude Code started from the Dock or Spotlight gets launchd's `PATH`,
+`/usr/bin:/bin`, so its hooks find macOS's 3.9 `python3` and no `~/.local/bin`
+unless `PATH` is set where Claude Code starts (start it from a shell that has
+it). install.py checks only its own shell's `PATH`.
+
+`GLOBAL_CLAUDE.md`, which install.py links as `~/.claude/CLAUDE.md`, names the
+sandbox's paths and tools (`/home/carver/code/claudedev`, `bgrun`, `heavy`'s
+queue rules): read it before your agents follow it on a Mac.
+
+What works only on Linux, and says so when run elsewhere:
+
+- own-pids, since PID namespaces are Linux's. mutate-check then runs only with
+  `--unisolated`, where a mutant that signals every process it sees reaches all
+  of yours.
+- gui-shot, whose headless displays are Xvfb and weston.
+- drive-agent's isolation: set `DRIVE_AGENT_ISOLATION=none`, which runs the agent
+  as you. Its `--harness claude` doesn't run on a Mac at all: macOS keeps
+  Claude Code's login in the Keychain, which drive-agent doesn't read.
+- the egui template's `install-desktop.sh`, a freedesktop launcher.
+
+machine-speed doesn't work on a Mac, since its probe runs pinned to one core and
+macOS can't pin a process; nor does the `todone` skill, tied to the sandbox.
+heavy does, with the differences [its entry](#heavy) gives.
+
+Known gaps:
+
+- The weekly skills-news cron job runs through `bash -lc`, which reads
+  `~/.bash_profile` and not zsh's files: export the mail credentials it reads
+  from the environment there.
+- macOS's `patch` can't reverse a patch that deletes a file. A patch in
+  `skill-patches/` that deletes one would, once applied, read as a CONFLICT to
+  `install.py` (and `--update`) and `skill-patch apply`, which then exit 1, and
+  skills-news would report its skill as not holding the patch. No patch there
+  deletes a file today.
 
 ## Guidelines
 

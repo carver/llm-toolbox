@@ -21,9 +21,12 @@ import procinfo
 # Take the lock in each folder argv[1] names (os.pathsep between them), one inside the
 # other, as argv[2], log it in argv[3], and hold them until the file <name>.release
 # appears beside the log; "raw" as argv[4] takes a bare flock instead, as a fifo that
-# leaves no record of its holder would.
+# leaves no record of its holder would. A thread that blocks the terminal's stop
+# signals, so none is ever delivered to it, creates <name>.pending beside the log once
+# one waits, blocked, for the process: no system shows another process's pending
+# signals everywhere (macOS's ps prints 0).
 HELPER = f"""
-import fcntl, os, sys, time
+import fcntl, os, signal, sys, threading, time
 from contextlib import ExitStack
 from pathlib import Path
 sys.path.insert(0, {str(ROOT / "lib")!r})
@@ -32,6 +35,16 @@ import fifo
 folders = [Path(part) for part in sys.argv[1].split(os.pathsep)]
 name, log = sys.argv[2], Path(sys.argv[3])
 release = log.parent / f"{{name}}.release"
+
+
+def watch():
+    signal.pthread_sigmask(signal.SIG_BLOCK, fifo.TERMINAL_STOPS)
+    while not signal.sigpending() & fifo.TERMINAL_STOPS:
+        time.sleep(0.01)
+    (log.parent / f"{{name}}.pending").touch()
+
+
+threading.Thread(target=watch, daemon=True).start()
 
 
 def hold():
@@ -102,21 +115,9 @@ def stopped(pid):
     return procinfo.status(pid).state == procinfo.STOPPED
 
 
-def pending(pid, signum):
-    """Whether signum waits, blocked, for the whole process: /proc/PID/status's
-    ShdPnd mask on Linux, ps's `pending` mask elsewhere (macOS)."""
-    if procinfo.LINUX:
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-            if line.startswith("ShdPnd:"):
-                return bool(int(line.split()[1], 16) >> (signum - 1) & 1)
-        return False
-    mask = subprocess.run(
-        ["ps", "-o", "pending=", "-p", str(pid)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return bool(int(mask, 16) >> (signum - 1) & 1)
+def pending(tmp_path, name):
+    """Whether a terminal's stop signal waits, blocked, for helper name (HELPER)."""
+    return (tmp_path / f"{name}.pending").exists()
 
 
 def record(folder, pid, host=None):
@@ -226,7 +227,7 @@ def test_a_terminal_stop_inside_the_lock_waits_for_its_release(tmp_path, helpers
     wait_until(lambda: "holder got" in lines(log), "the holder to take the lock")
     os.kill(holder.pid, signal.SIGTSTP)
     wait_until(
-        lambda: stopped(holder.pid) or pending(holder.pid, signal.SIGTSTP),
+        lambda: stopped(holder.pid) or pending(tmp_path, "holder"),
         "the stop to land",
     )
     assert not stopped(holder.pid), "stopped while it held the lock"
@@ -250,7 +251,7 @@ def test_a_terminal_stop_waits_while_an_outer_lock_is_held_too(tmp_path, helpers
     wait_until(lambda: "waiting" in err.read_text(), "it to wait for the lane's lock")
     os.kill(both.pid, signal.SIGTSTP)
     wait_until(
-        lambda: stopped(both.pid) or pending(both.pid, signal.SIGTSTP),
+        lambda: stopped(both.pid) or pending(tmp_path, "both"),
         "the stop to land",
     )
     assert not stopped(both.pid), "stopped while it held the outer lock"

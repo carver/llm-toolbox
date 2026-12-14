@@ -8,8 +8,8 @@ import json
 import math
 import os
 import re
+import select
 import shlex
-import shutil
 import signal
 import socket
 import subprocess
@@ -679,57 +679,64 @@ def test_a_job_that_waited_still_needs_the_quiet_window(box, background):
 def test_a_command_that_reads_the_terminal_isnt_stopped(box):
     # In its own process group, CMD needs the terminal handed over, or a read stops
     # it (SIGTTIN) while it holds the slot.
-    if shutil.which("script") is None:
-        pytest.skip("needs script(1) for a terminal")
-    if os.environ.get("OWN_PIDS") and not script_feeds_its_command():
-        pytest.skip(
-            "inside own-pids here, script(1) doesn't hand its input to the command"
-            " (sudo's use_pty), so no test can read from a terminal"
-        )
     tmp_path, _, env = box
     out = tmp_path / "got"
-    command = f"{SCRIPT} -- sh -c 'read line; echo \"$line\" > {out}'"
+    command = [str(SCRIPT), "--", "sh", "-c", f"read line; echo \"$line\" > '{out}'"]
 
-    done = subprocess.run(
-        in_a_terminal(command),
-        input="hello\n",
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    status, said = in_a_terminal(command, "hello\n", env=env, cwd=tmp_path)
 
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert status == 0, said
     assert out.read_text() == "hello\n"
 
 
-def in_a_terminal(command):
-    """The arguments that run the shell command `command` in a new terminal, through
-    script(1): util-linux's takes it with -c, BSD's (macOS) as the words after the
-    file it writes."""
-    if sys.platform == "linux":
-        return ["script", "-qec", command, "/dev/null"]
-    return ["script", "-q", "/dev/null", "sh", "-c", command]
+# A new session's leader takes its stdin, a terminal, for its controlling terminal,
+# then runs argv[1:].
+TAKE_THE_TERMINAL = (
+    "import fcntl, os, sys, termios\n"
+    "os.setsid()\n"
+    "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
+    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+)
 
 
-def script_feeds_its_command():
-    """Whether script(1) hands its input to the command it runs. Inside own-pids, on a
-    machine whose sudo has `Defaults use_pty`, the command reads an empty line. A
-    probe past 30 s counts as no."""
+def in_a_terminal(command, typed, **popen):
+    """Run command with a new pseudo-terminal for its controlling terminal, stdin,
+    stdout and stderr, with `typed` waiting there to be read: (its exit status, what
+    it wrote there). Not script(1): BSD's (macOS), and util-linux's inside own-pids
+    under sudo's use_pty, can end the input before the command reads it, which then
+    reads an empty line."""
+    main, side = os.openpty()
     try:
-        done = subprocess.run(
-            in_a_terminal("sh -c 'read line; echo \"got:$line\"'"),
-            input="hello\n",
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
+        proc = subprocess.Popen(
+            [sys.executable, "-c", TAKE_THE_TERMINAL, *command],
+            stdin=side,
+            stdout=side,
+            stderr=side,
+            **popen,
         )
-    except subprocess.TimeoutExpired:
-        return False
-    return "got:hello" in done.stdout
+    finally:
+        os.close(side)
+    said = b""
+    try:
+        os.write(main, typed.encode())
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if select.select([main], [], [], 0.05)[0]:
+                try:
+                    chunk = os.read(main, 4096)
+                except OSError:  # Linux: every copy of the terminal's side closed
+                    break
+                if not chunk:  # macOS's end of the terminal
+                    break
+                said += chunk
+            elif proc.poll() is not None:
+                break
+        return proc.wait(timeout=5), said.decode(errors="replace")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(main)
 
 
 def test_a_second_signal_while_stopping_still_ends_the_command(box, background):

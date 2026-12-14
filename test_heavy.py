@@ -154,6 +154,12 @@ def heavy(env, *args, cwd=None, script=SCRIPT, **extra):
     )
 
 
+def alive(pid):
+    """Whether pid runs: a zombie, ended but not yet reaped, doesn't."""
+    status = procinfo.status(pid)
+    return status is not None and status.state != procinfo.ZOMBIE
+
+
 def wait_until(condition, what, seconds=20):
     deadline = time.monotonic() + seconds
     while not condition():
@@ -334,7 +340,7 @@ def test_stopping_a_running_job_stops_its_command_and_frees_the_slot(box, backgr
     status, _, _ = finish(job)
 
     assert status == 128 + signal.SIGTERM
-    wait_until(lambda: not Path(f"/proc/{child}").exists(), "the command to stop")
+    wait_until(lambda: not alive(child), "the command to stop")
     assert not held(tmp_path)
 
 
@@ -773,7 +779,7 @@ def test_a_second_signal_while_stopping_still_ends_the_command(box, background):
         job.send_signal(signal.SIGTERM)
         time.sleep(0.1)  # inside the grace period, where a second signal used to escape
         job.send_signal(signal.SIGINT)
-        wait_until(lambda: not Path(f"/proc/{child}").exists(), "the command to end")
+        wait_until(lambda: not alive(child), "the command to end")
     finally:
         # Should heavy fail to end it, the command would outlive the test, holding
         # its pipes and hanging the run.
@@ -2255,15 +2261,6 @@ def test_help_names_few_seconds_and_not_the_old_quick(box):
 
     assert done.returncode == 0
     assert "--few-seconds" in done.stdout and "--quick" not in done.stdout
-
-
-def alive(pid):
-    """Whether pid runs: a zombie, ended but not yet reaped, doesn't."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[0] != "Z"
 
 
 @pytest.mark.parametrize("ignores_term", [False, True], ids=["term", "kill"])

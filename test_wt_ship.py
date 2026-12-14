@@ -2675,9 +2675,7 @@ def test_a_slow_lookup_is_stopped_with_its_children_within_one_deadline(
     assert "Couldn't check #2's task-list items: no answer within 1 s" in done.stdout
     assert (fakes / "calls.log").read_text() == "unticked 1\n"  # #2 had no time left
     child = int(pid_file.read_text())
-    wait_until(
-        lambda: not Path(f"/proc/{child}").exists(), "the lookup's child to end", 5
-    )
+    wait_until(lambda: not alive(child), "the lookup's child to end", 5)
 
 
 def test_a_push_lists_unticked_items_too(setup, tmp_path):

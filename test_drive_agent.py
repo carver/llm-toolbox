@@ -473,14 +473,7 @@ def make_env(tmp_path):
     e = {
         k: v
         for k, v in os.environ.items()
-        if k
-        not in (
-            "HTTPS_PROXY",
-            "https_proxy",
-            "HTTP_PROXY",
-            "http_proxy",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-        )
+        if k not in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
     }
     e.update(
         PATH=f"{bin_dir}:{SYSTEM_PATH}",
@@ -604,35 +597,9 @@ def test_agent_gets_only_its_own_environment(tmp_path, env):
     assert not any("/home/" in p for p in agent_env["PATH"].split(":")[1:])
 
 
-def test_claude_takes_the_token_from_the_environment_without_a_login_file(
-    tmp_path, env
-):
-    """macOS keeps Claude Code's login in the Keychain, not ~/.claude/.credentials.json."""
+def claude_without_a_login_file(tmp_path, env):
     (Path(env["HOME"]) / ".claude" / ".credentials.json").unlink()
-    env = {**env, "CLAUDE_CODE_OAUTH_TOKEN": "from-the-environment"}
-    out = tmp_path / "out"
-
-    drive(
-        env,
-        "run",
-        scenario(tmp_path, turns=["hi"]),
-        "--harness",
-        "claude",
-        "--name",
-        "jason9",
-        "--out",
-        out,
-    )
-
-    agent_env = json.loads((out / "files" / "seen.json").read_text())["env"]
-    # Blanked as the harness's token: the agent got this value.
-    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == "REDACTED"
-
-
-def test_without_a_token_or_login_file_claude_is_a_usage_error(tmp_path, env):
-    (Path(env["HOME"]) / ".claude" / ".credentials.json").unlink()
-
-    result = drive(
+    return drive(
         env,
         "run",
         scenario(tmp_path, turns=["hi"]),
@@ -645,8 +612,25 @@ def test_without_a_token_or_login_file_claude_is_a_usage_error(tmp_path, env):
         check=False,
     )
 
+
+@linux_only("macOS's message names the Keychain")
+def test_without_a_login_file_claude_is_a_usage_error_saying_to_log_in(tmp_path, env):
+    result = claude_without_a_login_file(tmp_path, env)
+
     assert result.returncode == 2
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in result.stderr
+    assert "no Claude Code login" in result.stderr
+    assert "log in with `claude` first" in result.stderr
+
+
+@macos_only("macOS keeps Claude Code's login in the Keychain")
+def test_on_macos_a_missing_login_file_says_the_keychain_isnt_read(tmp_path, env):
+    result = claude_without_a_login_file(tmp_path, env)
+
+    assert result.returncode == 2
+    assert result.stderr.count("\n") == 1
+    assert "no Claude Code login" in result.stderr
+    assert "Keychain, which drive-agent doesn't read" in result.stderr
+    assert "--harness claude can't run here" in result.stderr
 
 
 @macos_only("the refusal of isolation off Linux")

@@ -105,8 +105,9 @@ digest blanks by default.
 
 Claude Code gets the driver's access token as CLAUDE_CODE_OAUTH_TOKEN, so no copy of
 the refresh token leaves the driver's home; the run warns when it expires within 2
-hours. The token is the driver's CLAUDE_CODE_OAUTH_TOKEN when that is set, as on
-macOS, which keeps the login in the Keychain; else ~/.claude/.credentials.json's. Codex gets a CODEX_HOME in the home holding the driver's auth.json without its
+hours. On macOS, which keeps Claude Code's login in the Keychain rather than
+~/.claude/.credentials.json, --harness claude can't run yet. Codex gets a CODEX_HOME
+in the home holding the driver's auth.json without its
 refresh token, and a config of only model and model_reasoning_effort.
 
 `digest` prints a run's transcripts compactly, in the order the sessions ran: each
@@ -144,7 +145,6 @@ Environment:
   DRIVE_AGENT_TMUX_LIMIT     seconds a tmux command has to return before the run
                              fails, naming it (30)
   HTTPS_PROXY, https_proxy   the proxy drive-agent's own proxy forwards through
-  CLAUDE_CODE_OAUTH_TOKEN    Claude Code's token, in place of the login file's
 
 Needs tmux, and for isolation, Linux, passwordless sudo, bwrap (the bubblewrap
 package) and iptables; elsewhere it refuses unless DRIVE_AGENT_ISOLATION=none.
@@ -1030,16 +1030,18 @@ class Claude(Harness):
     dialog = True
 
     def env(self) -> dict:
-        # Set, it is the token: macOS keeps the login in the Keychain, not the file.
-        if token := os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
-            return {"CLAUDE_CODE_OAUTH_TOKEN": token, "DISABLE_AUTOUPDATER": "1"}
         path = Path.home() / ".claude" / ".credentials.json"
         try:
             oauth = json.loads(path.read_text())["claudeAiOauth"]
         except (OSError, ValueError, KeyError):
+            if sys.platform == "darwin" and not path.exists():
+                raise Usage(
+                    f"no Claude Code login in {path}: macOS keeps the login in the"
+                    " Keychain, which drive-agent doesn't read, so --harness claude"
+                    " can't run here yet"
+                ) from None
             raise Usage(
-                f"no Claude Code login in {path}: log in with `claude` first, or set"
-                " CLAUDE_CODE_OAUTH_TOKEN to a token from `claude setup-token`"
+                f"no Claude Code login in {path}: log in with `claude` first"
             ) from None
         left = oauth.get("expiresAt", 0) / 1000 - time.time()
         if left < 0:

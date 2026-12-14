@@ -167,7 +167,9 @@ def stop_group(proc, wait=None):
     wait(timeout) returned once proc ended: proc.wait by default, or a caller's
     communicate, to keep proc's output. A group with nothing left to signal is done
     with: Linux says so with ESRCH, macOS with EPERM once every process in it has
-    exited and waits to be reaped, as right after the SIGTERM."""
+    exited and waits to be reaped, as right after the SIGTERM. EPERM while proc
+    lives means the group refused the signal (on Linux, one running setuid), and is
+    raised: the job runs on."""
     if wait is None:
 
         def wait(timeout):
@@ -181,9 +183,20 @@ def stop_group(proc, wait=None):
             return wait(grace)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         pass  # nothing left in the group, so proc has ended
+    except PermissionError:
+        if not exited(proc):
+            raise
     return wait(None)
+
+
+def exited(proc):
+    """Whether proc has exited, without reaping it: its wait still will."""
+    if proc.returncode is not None:
+        return True
+    flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+    return os.waitid(os.P_PID, proc.pid, flags) is not None
 
 
 def base():

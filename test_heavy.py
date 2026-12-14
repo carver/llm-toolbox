@@ -487,6 +487,23 @@ def test_stopping_a_group_whose_processes_all_exited_returns_their_status(
     assert heavyqueue.stop_group(proc) == 3
 
 
+def test_a_live_group_that_refuses_the_stop_says_so(monkeypatch):
+    # On Linux EPERM means every process in the group refused the signal (a setuid
+    # group, a sudo'd command): the job runs on, so stopping it failed.
+    proc = subprocess.Popen(["sleep", "10"], process_group=0)
+
+    def refused(_pgid, _signum):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(heavyqueue.os, "killpg", refused)
+    try:
+        with pytest.raises(PermissionError):
+            heavyqueue.stop_group(proc)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 @pytest.mark.parametrize(
     ("cpus", "text"),
     [

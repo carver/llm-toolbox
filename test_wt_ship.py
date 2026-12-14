@@ -2898,14 +2898,16 @@ def test_a_landings_wait_for_its_heavy_job_goes_on_the_timings_record(
     waits at least that long, with no sleep in the test."""
     monkeypatch.setenv("HEAVY_QUIET_SECONDS", "0.5")
     _, main, wt, _ = setup
-    alive, lane = hold_the_lane(holder)
+    alive, _ = hold_the_lane(holder)
     queue_asking_check(main, main.parent / "slots")
     tip = commit(wt, "a.py", "x = 1\n", "Add a")
 
     shipping = background(wt, "--local")
+    # Its first look, which the holder's end mustn't come before, or it arrives to a
+    # free lane and starts at the first quiet sample: on macOS a look takes a ps.
     wait_until(
-        lambda: any(p.name[:1].isdigit() for p in lane.iterdir()),
-        "the landing to queue",
+        lambda: "waiting for the normal lane" in shipping.out() + shipping.err(),
+        "the landing to wait in the lane",
     )
     alive.kill()
     alive.wait()

@@ -928,10 +928,12 @@ def machine(tmp_path, monkeypatch):
     return bin_dst, path, version
 
 
+@pytest.mark.parametrize("version", ["3.11", "3.12"])
 def test_a_machine_with_what_the_tools_need_gets_no_warning(
-    machine, monkeypatch, capsys
+    machine, monkeypatch, capsys, version
 ):
-    bin_dst, path, _ = machine
+    bin_dst, path, written = machine
+    written.write_text(f"{version}\n")
     monkeypatch.setenv("PATH", os.pathsep.join([*path, str(bin_dst)]))
     install.check_environment()
     assert capsys.readouterr().out == ""
@@ -947,6 +949,19 @@ def test_local_bin_off_path_gets_one_warning_naming_the_fix(
     assert len(out) == 1
     assert "WARNING" in out[0] and str(bin_dst) in out[0]
     assert 'export PATH="$HOME/.local/bin:$PATH"' in out[0]
+
+
+def test_a_literal_tilde_on_path_does_not_count_as_local_bin(
+    machine, monkeypatch, tmp_path, capsys
+):
+    """Shells and execvp don't expand a ~ in PATH."""
+    bin_dst, path, _ = machine
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", os.pathsep.join([*path, "~/.local/bin"]))
+    install.check_environment()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1
+    assert "WARNING" in out[0] and str(bin_dst) in out[0]
 
 
 @pytest.mark.parametrize("version", ["3.9", "3.10"])
@@ -972,3 +987,17 @@ def test_no_python3_on_path_gets_one_warning(machine, monkeypatch, tmp_path, cap
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 1
     assert "no python3 on PATH" in out[0]
+
+
+def test_a_python3_that_prints_no_version_is_named_as_such(
+    machine, monkeypatch, capsys
+):
+    """As a pyenv shim with no version selected."""
+    bin_dst, path, written = machine
+    written.write_text("")
+    monkeypatch.setenv("PATH", os.pathsep.join([*path, str(bin_dst)]))
+    install.check_environment()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1
+    assert "gave no version" in out[0]
+    assert "no python3 on PATH" not in out[0]

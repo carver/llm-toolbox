@@ -28,8 +28,9 @@ bin/skills-news, which emails what changed upstream, so you know when an
 `machine-speed probe` every 5 minutes, which emails when the host throttles the
 CPU, and sets Claude Code's statusLine to `status-line` (context size and the
 machine's speed) when none is set, or when it is the `machine-speed line` set before.
-Ends with a WARNING line for ~/.local/bin missing from PATH, and for a python3 on
-PATH missing or older than the tools need (3.11); it installs either way.
+Prints a WARNING line for ~/.local/bin missing from PATH, and for a python3 on
+PATH missing, giving no version or older than the tools need (3.11), before the
+count of links it couldn't make; it installs either way.
 
     python3 install.py [--update]
 """
@@ -309,7 +310,7 @@ def link_skills() -> int:
 
 
 def python3_version() -> tuple[int, int] | None:
-    """The (major, minor) of the python3 on PATH, or None when there is none."""
+    """The (major, minor) the python3 on PATH prints, or None when it prints none."""
     try:
         run = subprocess.run(
             ["python3", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
@@ -330,22 +331,25 @@ def check_environment() -> None:
     """Says, a WARNING line each, what the tools need that this machine lacks:
     ~/.local/bin on PATH, and a python3 there new enough for them. It never stops
     the install."""
+    # No expanduser: shells and execvp don't expand a ~ in PATH.
     on_path = {
-        Path(p).expanduser().resolve()
-        for p in os.environ.get("PATH", "").split(os.pathsep)
-        if p
+        Path(p).resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p
     }
     if BIN_DST.resolve() not in on_path:
         say(
             f"WARNING {BIN_DST} is not on PATH, so shells won't find the tools: add"
             ' export PATH="$HOME/.local/bin:$PATH" to your shell\'s profile'
         )
-    version = python3_version()
     need = ".".join(map(str, MIN_PYTHON))
-    if version is None:
+    if (found := shutil.which("python3")) is None:
         say(
             f"WARNING no python3 on PATH; the tools need Python {need} or later:"
             " brew install python"
+        )
+    elif (version := python3_version()) is None:
+        say(
+            f"WARNING python3 on PATH ({found}) gave no version, as a pyenv shim"
+            f" with none selected does; the tools need Python {need} or later"
         )
     elif version < MIN_PYTHON:
         say(

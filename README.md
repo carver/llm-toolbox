@@ -645,10 +645,11 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   machine's speed at the job's start and end, warning at under 0.8x at both that
   the timing isn't one to trust. `$HEAVY_ALONE_REPORT` names a file
   that gets the numbers. After every job frees its place, heavy exits and,
-  on Linux, leaves a child of its own session to measure the load for a second, then time
-  a fixed CPU loop (about 8 ms on a quiet machine, 4 runs) pinned to the least
-  busy of the job's cores (the load being the busier of that second and the
-  loop's run), one such child at a time, each done within 10 s;
+  on Linux, leaves a child of its own session to measure the load for a
+  second, then time a fixed CPU loop (about 8 ms on a quiet machine, 4
+  runs) pinned to the least busy of the job's cores (the load being the
+  busier of that second and the loop's run), one such child at a time,
+  each done within 10 s;
   a job is judged by the newest probe of the last 5 minutes whose speed is
   known, cron's every 5 minutes included (`machine-speed`), and an `--alone`
   job probes inline at its start and end. The probe

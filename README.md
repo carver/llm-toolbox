@@ -1417,6 +1417,39 @@ branch (`git push origin HEAD:refs/heads/<topic>`), open a draft pull request,
 wait for the run with `gh-ci-wait <PR>`, and read the failures it prints, or every
 result in the run's junit artifact (`gh run download RUN -n junit-macos`).
 
+#### Using the toolbox on a Mac
+
+Set these up before `python3 install.py`, which warns about the first two but
+installs anyway:
+
+- Python 3.11 or later as `python3`, first on the `PATH` Claude Code starts
+  with, since its hooks inherit that `PATH`. macOS's own `/usr/bin/python3` is
+  3.9, too old for most tools: `brew install python`.
+- `~/.local/bin` on `PATH`, where the tools are linked:
+  `export PATH="$HOME/.local/bin:$PATH"` in `~/.zprofile`.
+- `brew install uv ripgrep gh tmux`. The git hooks and every tool whose first
+  line runs `uv run --script` need uv; path-refs needs ripgrep, the GitHub tools
+  gh, drive-agent tmux.
+
+What works only on Linux, and says so when run elsewhere:
+
+- own-pids, since PID namespaces are Linux's. mutate-check then runs only with
+  `--unisolated`, where a mutant that signals every process it sees reaches all
+  of yours.
+- gui-shot, whose headless displays are Xvfb and weston.
+- drive-agent's isolation: set `DRIVE_AGENT_ISOLATION=none`, which runs the agent
+  as you. macOS keeps Claude Code's login in the Keychain, so drive-agent needs
+  `CLAUDE_CODE_OAUTH_TOKEN` set, from `claude setup-token`.
+- the egui template's `install-desktop.sh`, a freedesktop launcher.
+
+machine-speed, which reads `/proc`, and the `todone` skill, tied to the sandbox,
+don't work on a Mac. heavy does, with the differences its entry under
+[Tools](#tools) gives.
+
+Known gaps: the weekly skills-news cron job runs through `bash -lc`, which reads
+`~/.bash_profile` and not zsh's files: export the mail credentials it reads from
+the environment there.
+
 ## Guidelines
 
 `GLOBAL_CLAUDE.md` is named that way, rather than `CLAUDE.md`, so an agent working in

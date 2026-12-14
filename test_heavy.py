@@ -2817,6 +2817,18 @@ def test_without_proc_the_boot_time_comes_from_sysctl(without_proc):
     assert heavyjobs.boot_time() == BOOTED
 
 
+def test_without_proc_a_sysctl_that_hangs_gives_no_boot_time_once_its_time_is_up(
+    without_proc, tmp_path, monkeypatch
+):
+    """0, as for one that fails: no job counts as begun before the boot."""
+    (tmp_path / "fake-sysctl" / "sysctl").write_text("#!/bin/sh\nexec sleep 5\n")
+    monkeypatch.setattr(heavyjobs, "SYSCTL_SECONDS", 0.2)
+    began = time.monotonic()
+
+    assert heavyjobs.boot_time() == 0
+    assert time.monotonic() - began < 3
+
+
 def test_without_proc_the_tests_stand_in_still_gives_the_boot_time(
     without_proc, booted
 ):

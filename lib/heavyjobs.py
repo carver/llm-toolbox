@@ -51,6 +51,9 @@ CHARS = 120  # of a command's words, at most
 TRIM_BYTES = 2 * 2**20
 KEEP_LINES = 2000  # about a thousand jobs, a busy day's
 PARENTS = 6  # of a job's parent processes, at most
+# How long `sysctl -n kern.boottime` may take: an instant when it works, and heavy
+# asks once per run, so 5 s only bounds a hung one, as procinfo's PS_SECONDS does ps.
+SYSCTL_SECONDS = 5.0
 LANE_NAMES = ("normal", "long")  # heavyqueue.LANES, which imports this module
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 BARE_OPTION = re.compile(r"-[A-Za-z0-9]|--[A-Za-z0-9][A-Za-z0-9-]*")
@@ -199,8 +202,8 @@ def running(job):
 def boot_time():
     """When this machine last booted, as an epoch time (btime in /proc/stat, or the
     HEAVY_STAT file, the tests' stand-in; without /proc, `sysctl -n kern.boottime`'s
-    `{ sec = N, usec = M } DATE`); 0 when it can't be read, so no job counts as
-    begun before it."""
+    `{ sec = N, usec = M } DATE`); 0 when it can't be read or takes over
+    SYSCTL_SECONDS, so no job counts as begun before it."""
     stand_in = os.environ.get("HEAVY_STAT")
     try:
         if not stand_in and not procinfo.LINUX:
@@ -209,13 +212,14 @@ def boot_time():
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=SYSCTL_SECONDS,
             ).stdout
             found = re.search(r"\bsec = (\d+)", said)
             return float(found[1]) if found else 0.0
         for line in Path(stand_in or "/proc/stat").read_text().splitlines():
             if line.startswith("btime "):
                 return float(line.split()[1])
-    except (OSError, ValueError, subprocess.CalledProcessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return 0.0
 

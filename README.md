@@ -590,7 +590,7 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   `$CHECK_SECONDS_EXIT` (76) instead, and runs again as heavy runs a
   `--few-seconds` job: at once beside the lane's holder, niced, on quiet cores,
   else from the queue's front.
-- **heavy**: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
+- **heavy**<a id="heavy"></a>: `heavy -- CMD` runs a CPU-heavy command once it's its turn and its
   cores are quiet. Every session on the VM shares two lanes, each running one
   job at a time at full priority, first come first served: `heavy --long` jobs
   on the last quarter of the cores, normal ones on the rest while a long job
@@ -1429,8 +1429,22 @@ installs anyway:
 - `~/.local/bin` on `PATH`, where the tools are linked:
   `export PATH="$HOME/.local/bin:$PATH"` in `~/.zprofile`.
 - `brew install uv ripgrep gh tmux`. The git hooks and every tool whose first
-  line runs `uv run --script` need uv; path-refs needs ripgrep, the GitHub tools
-  gh, drive-agent tmux.
+  line runs `uv run --script` need uv; path-refs and build-state (which /build
+  runs) need ripgrep, the GitHub tools gh, drive-agent tmux.
+- `gh auth login`: in the sandbox a proxy signs gh's and git's requests to
+  GitHub, and a Mac has none.
+- For web-shot, Playwright's Chromium:
+  `uv run --with playwright==1.64.1 playwright install chromium`, the command
+  web-shot prints when it finds none.
+
+Claude Code started from the Dock or Spotlight gets launchd's `PATH`,
+`/usr/bin:/bin`, so its hooks find macOS's 3.9 `python3` and no `~/.local/bin`
+unless `PATH` is set where Claude Code starts (start it from a shell that has
+it). install.py checks only its own shell's `PATH`.
+
+`GLOBAL_CLAUDE.md`, which install.py links as `~/.claude/CLAUDE.md`, names the
+sandbox's paths and tools (`/home/carver/code/claudedev`, `bgrun`, `heavy`'s
+queue rules): read it before your agents follow it on a Mac.
 
 What works only on Linux, and says so when run elsewhere:
 
@@ -1439,17 +1453,24 @@ What works only on Linux, and says so when run elsewhere:
   of yours.
 - gui-shot, whose headless displays are Xvfb and weston.
 - drive-agent's isolation: set `DRIVE_AGENT_ISOLATION=none`, which runs the agent
-  as you. macOS keeps Claude Code's login in the Keychain, so drive-agent needs
-  `CLAUDE_CODE_OAUTH_TOKEN` set, from `claude setup-token`.
+  as you. Its `--harness claude` doesn't run on a Mac at all: macOS keeps
+  Claude Code's login in the Keychain, which drive-agent doesn't read.
 - the egui template's `install-desktop.sh`, a freedesktop launcher.
 
-machine-speed, which reads `/proc`, and the `todone` skill, tied to the sandbox,
-don't work on a Mac. heavy does, with the differences its entry under
-[Tools](#tools) gives.
+machine-speed doesn't work on a Mac, since its probe runs pinned to one core and
+macOS can't pin a process; nor does the `todone` skill, tied to the sandbox.
+heavy does, with the differences [its entry](#heavy) gives.
 
-Known gaps: the weekly skills-news cron job runs through `bash -lc`, which reads
-`~/.bash_profile` and not zsh's files: export the mail credentials it reads from
-the environment there.
+Known gaps:
+
+- The weekly skills-news cron job runs through `bash -lc`, which reads
+  `~/.bash_profile` and not zsh's files: export the mail credentials it reads
+  from the environment there.
+- macOS's `patch` can't reverse a patch that deletes a file. A patch in
+  `skill-patches/` that deletes one would, once applied, read as a CONFLICT to
+  `install.py` (and `--update`) and `skill-patch apply`, which then exit 1, and
+  skills-news would report its skill as not holding the patch. No patch there
+  deletes a file today.
 
 ## Guidelines
 

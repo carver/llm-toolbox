@@ -326,6 +326,13 @@ time, now go through `lib/procinfo.py`.
   core. procmatch's wait (getpgid on most polls, a full status once a second)
   wasn't needed: the brief's line for it was a tenth of a core. A macOS test
   counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
+- A slot whose holder reads as ended is cleared only while it still holds the text
+  judged. Taking a slot and letting go of it don't wait for the queue's lock, so a
+  holder could let go while a waiter's check ran, and another take the slot: the
+  waiter's unlink then failed on a missing file (heavy died with a traceback, its
+  job never ran) or deleted the new holder's slot. On Linux the check is a /proc
+  read, microseconds; on macOS a `ps`, and under load the macOS job hit it in a test
+  out of five.
 - The boot time heavy's record compares jobs with is `sysctl -n kern.boottime`
   without /proc: on the runner `{ sec = 1797216426, usec = 0 } Mon Dec 14 02:47:06
   2026`. `HEAVY_STAT` still stands in where a test sets it. A job's parents come

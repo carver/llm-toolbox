@@ -1,0 +1,64 @@
+# TEMPORARY: runs the queue tests whose `# flaky` lines left macos-known-failures.txt
+# 15 times each on macOS, and tallies their passes and failures. Removed before the
+# branch lands.
+name: macOS flaky probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Fifteen runs
+        run: |
+          tests=(
+            "test_agent_commit_gate.py::test_a_check_whose_queued_work_takes_seconds_waits_at_the_queues_front"
+            "test_heavy.py::test_a_killed_waiter_doesnt_hold_up_the_queue"
+            "test_heavy.py::test_a_quick_job_at_the_head_starts_at_the_first_quiet_sample"
+            "test_heavy.py::test_a_record_says_when_the_job_joined_started_and_ended"
+            "test_heavy.py::test_jobs_run_one_at_a_time_in_the_order_they_came"
+            "test_heavy.py::test_a_slot_whose_process_is_gone_is_cleared"
+            "test_heavy.py::test_a_slot_that_names_no_process_is_cleared"
+            "test_heavy.py::test_stopping_a_running_job_stops_its_command_and_frees_the_slot"
+            "test_heavy.py::test_only_one_job_shares_a_lane_the_first_in_line"
+            "test_heavy.py::test_a_slot_says_when_its_job_started_not_when_it_joined"
+            "test_heavy.py::test_a_sharers_slot_says_when_it_started_sharing"
+            "test_fifo.py::test_heavy_names_a_stopped_holder_of_its_queues_lock_and_runs_after_it"
+            "test_fifo.py::test_a_slot_whose_holder_let_go_during_the_check_reads_free"
+            "test_fifo.py::test_a_slot_taken_anew_during_the_check_keeps_its_new_holder"
+          )
+          for i in $(seq 15); do
+            uv run -q --no-project --with-requirements requirements-dev.txt \
+              pytest -q -p no:cacheprovider -rfE --junitxml="junit-$i.xml" "${tests[@]}" || true
+          done
+      - name: Tally
+        run: |
+          python3 - <<'PY'
+          import collections, glob, xml.etree.ElementTree as ET
+          tally = collections.defaultdict(lambda: [0, 0])
+          for path in sorted(glob.glob("junit-*.xml")):
+              for case in ET.parse(path).iter("testcase"):
+                  name = f"{case.get('classname')}::{case.get('name')}"
+                  failed = any(case.find(tag) is not None for tag in ("failure", "error"))
+                  tally[name][1 if failed else 0] += 1
+          bad = 0
+          for name, (passed, failed) in sorted(tally.items()):
+              print(f"{passed:3d} pass {failed:3d} fail  {name}")
+              bad += failed
+          raise SystemExit(1 if bad else 0)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-probe
+          path: junit-*.xml
+          retention-days: 7

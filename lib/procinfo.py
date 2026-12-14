@@ -2,11 +2,11 @@
 times, and which ones work in a folder.
 
 On Linux each fact is read from /proc (_ProcBackend). Elsewhere (macOS) it comes from
-`ps` and `lsof`, run with LC_ALL=C, and ps with TZ=UTC0 (_PsBackend): a listing takes two calls, one for
-the fixed-width columns and one for the command lines, since a column that can hold
-spaces must come last; a single process's state takes one `ps -p`. The backend is
-chosen once, at import, by whether /proc/self/stat exists, and the functions here
-ask it.
+`ps` and `lsof`, run with LC_ALL=C, and ps with TZ=UTC0 (_PsBackend): a listing takes
+two calls, one for the fixed-width columns and one for the command lines, since a column
+that can hold spaces must come last; a single process's state takes one `ps -p`. The
+backend is chosen once, at import, by whether /proc/self/stat exists, and the functions
+here ask it.
 
 Each process can be read or not: another user's may hide its facts, and any may exit
 mid-read. A fact that can't be read is left out, never guessed, so a caller that
@@ -30,8 +30,20 @@ LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026
 # slow ps on a loaded machine yet holds the lock no longer than a waiter waits
 # before it names the holder (FIFO_LOCK_SECONDS, 5 by default).
 PS_SECONDS = 5.0
-MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun")
-MONTHS += ("Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
 
 
 class Unknown(OSError):

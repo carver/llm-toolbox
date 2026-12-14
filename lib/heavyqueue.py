@@ -37,7 +37,7 @@ share cores.
 It reads HEAVY_DIR, HEAVY_SHARED_DIR (the tests' stand-in for /tmp/heavy, the shared
 queue), HEAVY_QUIET_SECONDS, HEAVY_POLL (seconds per sample), HEAVY_SHARE_SECONDS,
 HEAVY_STALL_SECONDS (before the PR hint), HEAVY_GRACE (stop_group's wait between
-SIGTERM and SIGKILL), HEAVY_QUICK_SECONDS, HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
+SIGTERM and SIGKILL, and for a group that answers EPERM to end), HEAVY_QUICK_SECONDS, HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
 stand-in for measuring), HEAVY_MEMINFO, HEAVY_VMSTAT, HEAVY_STAT and
 HEAVY_SCCACHE_CPU (the tests' stand-ins for /proc/meminfo, /proc/vmstat, /proc/stat
 and sccache's CPU time), as bin/heavy's
@@ -74,6 +74,10 @@ import perfpromises
 from cores import span
 from fifo import Holder
 
+UNPINNED = (
+    "Jobs are not pinned to their cores: this system has no CPU affinity, so each"
+    " keeps to its share only through CARGO_BUILD_JOBS."
+)
 LANES = ("normal", "long")
 SLOTS = ("slot", "share")  # a lane's holder, and its sharer
 QUIET_SHARE = 0.5
@@ -149,15 +153,24 @@ PR_SET_PDEATHSIG = (
 
 def die_with_parent():
     """In a child, before it runs its command (Popen's preexec_fn): get SIGTERM should
-    the process that started it die, even by SIGKILL."""
-    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    the process that started it die, even by SIGKILL. Where libc has no prctl, as on
+    macOS, which has no such signal, it does nothing: a job whose heavy is killed by
+    SIGKILL there runs on, while any other stop still stops it through heavy."""
+    prctl = getattr(ctypes.CDLL(None, use_errno=True), "prctl", None)
+    if prctl is not None:
+        prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
 def stop_group(proc, wait=None):
     """Stop the process group proc leads: SIGTERM and SIGCONT, since a stopped group
     can't act on SIGTERM, then SIGKILL after HEAVY_GRACE seconds. What
     wait(timeout) returned once proc ended: proc.wait by default, or a caller's
-    communicate, to keep proc's output."""
+    communicate, to keep proc's output. A group with nothing left to signal is done
+    with: Linux says so with ESRCH, macOS with EPERM once every process in it has
+    exited or is exiting, as right after the SIGTERM, before a wait can see the
+    leader's end. So EPERM waits HEAVY_GRACE seconds for proc to end, and is raised if
+    it doesn't: the group refused the signal (on Linux, one running setuid), and the
+    job runs on."""
     if wait is None:
 
         def wait(timeout):
@@ -173,6 +186,11 @@ def stop_group(proc, wait=None):
             os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass  # nothing left in the group, so proc has ended
+    except PermissionError as error:
+        try:
+            return wait(grace)
+        except subprocess.TimeoutExpired:
+            raise error from None
     return wait(None)
 
 
@@ -538,7 +556,7 @@ class Job:
         if not self.nested and os.getpriority(os.PRIO_PROCESS, 0) <= 0:
             start_sccache()
         try:
-            os.sched_setaffinity(0, self.cpus)
+            cores.pin(self.cpus)
         except OSError as error:
             note(
                 f"heavy: can't pin to cores {span(self.cpus)} ({error.strerror}),"
@@ -656,10 +674,10 @@ def turn(
     if inside_job():
         if alone:
             note("heavy: --alone does nothing inside a job, which runs at once.")
-        yield Job(sorted(os.sched_getaffinity(0)), dict(os.environ), nested=True)
+        yield Job(sorted(cores.allowed()), dict(os.environ), nested=True)
         return
     joined = time.time()
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(cores.allowed())
     lane = "long" if long and split(cpus) else "normal"
     here = folder_now()
     known_as = None if here is None else heavyhistory.key(here, command)
@@ -1023,9 +1041,10 @@ class Bid:
                 return None
         self.entry.unlink(missing_ok=True)
         holder = Holder.parse(held)
+        unpinned = "" if cores.pinnable() else " (not pinned)"
         note(
             f"heavy: sharing the {self.lane} lane beside {holder.session}'s"
-            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)},"
+            f" {doing(held)}, at nice {SHARE_NICE} on cores {span(cpus)}{unpinned},"
             f" {jobs} cargo jobs."
         )
         return Start(self.folder / "share", text, cpus, jobs, SHARE_NICE)
@@ -1174,8 +1193,9 @@ class Waiter:
 
 def status():
     """Each lane's cores and how busy they are, its holder and sharer, and its waiters
-    in order, with each one's usual cores when its history has them."""
-    cpus = sorted(os.sched_getaffinity(0))
+    in order, with each one's usual cores when its history has them; last, where the
+    system can't pin and a job is listed, a line saying the jobs aren't pinned."""
+    cpus = sorted(cores.allowed())
     parts = split(cpus)
     history = heavyhistory.History(base())
 
@@ -1183,7 +1203,7 @@ def status():
         found = history.usual(fields(text).get("key"))
         return "" if found is None else f", usually {found:.1f} cores"
 
-    lines = []
+    lines, jobs = [], 0
     for lane in LANES:
         if lane == "long" and parts is None:
             lines.append(
@@ -1196,6 +1216,7 @@ def status():
         )
         held = slot_text(lane)
         if held is not None:
+            jobs += 1
             holder, about = Holder.parse(held), fields(held)
             lines.append(
                 f"  running for {ago(holder)}: {doing(held)}, {holder.session},"
@@ -1203,6 +1224,7 @@ def status():
             )
         shared = slot_text(lane, "share")
         if shared is not None:
+            jobs += 1
             sharer, about = Holder.parse(shared), fields(shared)
             lines.append(
                 f"  sharing at nice {SHARE_NICE} for {ago(sharer)}: {doing(shared)},"
@@ -1210,6 +1232,7 @@ def status():
                 f" {about.get('jobs', '?')} cargo jobs{usual(shared)}"
             )
         for place, (_, text) in enumerate(fifo.ahead(lane_folder(lane), None), 1):
+            jobs += 1
             holder, about = Holder.parse(text), fields(text)
             where = ", at the front" if about.get("front") else ""
             where += " as --few-seconds" if about.get("quick") else ""
@@ -1217,6 +1240,8 @@ def status():
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"
                 f" {holder.session}{usual(text)}"
             )
+    if jobs and not cores.pinnable():
+        lines.append(UNPINNED)
     return "\n".join(lines)
 
 

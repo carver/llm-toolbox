@@ -1,8 +1,12 @@
 """How busy a set of cores is, from /proc/stat's per-core counters. sample() keeps the
 newest pair of snapshots it took, so a later measure of the same moment can reuse
-them (recent) rather than wait another sample's length."""
+them (recent) rather than wait another sample's length. Which cores this process may
+use (allowed), and pinning it to some of them where the system can (pin): Linux has
+CPU affinity, macOS none."""
 
+import os
 import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -14,6 +18,43 @@ class Ticks(NamedTuple):
     busy: int
     total: int
     steal: int
+
+
+def pinnable():
+    """Whether the system has CPU affinity, so pin can pin."""
+    return hasattr(os, "sched_setaffinity")
+
+
+def allowed():
+    """The cores this process may run on: its affinity set where the system has one,
+    else every core."""
+    if pinnable():
+        return os.sched_getaffinity(0)
+    return set(range(os.cpu_count() or 1))
+
+
+def pin(cpus):
+    """Pin this process, and what it starts next, to cpus where the system has CPU
+    affinity: whether it did. OSError where it has but refuses."""
+    if not pinnable():
+        return False
+    os.sched_setaffinity(0, cpus)
+    return True
+
+
+@contextmanager
+def pinned(cpus):
+    """Pin this process to cpus for the with block, then give it back the cores it
+    had: whether it pinned. OSError where the system refuses the pin; a refused
+    return leaves it on cpus."""
+    before = allowed()
+    did = pin(cpus)
+    try:
+        yield did
+    finally:
+        if did:
+            with suppress(OSError):
+                pin(before)
 
 
 def span(cpus):

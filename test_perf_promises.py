@@ -186,11 +186,29 @@ def heavy_span(cpus):
     return ",".join(map(str, cpus))
 
 
+def test_where_no_core_can_be_pinned_the_speed_is_unknown_and_unprobed(monkeypatch):
+    # As on macOS: the probe is judged per vCPU, so it needs one to itself.
+    monkeypatch.setattr(machinespeed.cores, "pinnable", lambda: False)
+    monkeypatch.setenv("HEAVY_SPEED_AFTER_EXIT", "1")
+    started = []
+    monkeypatch.setattr(
+        machinespeed.subprocess, "Popen", lambda *args, **_: started.append(args)
+    )
+
+    assert machinespeed.measure(sorted(machinespeed.cores.allowed())) == (
+        machinespeed.Reading(None)
+    )
+    machinespeed.probe_after_exit(sorted(machinespeed.cores.allowed()))
+
+    assert speed_lines() == []
+    assert started == []
+
+
 def probe_line(seconds=0.01, factor="-", age=0, vcpu=None, load="0.00", mark="probe"):
     """A speed file line: a probe that took seconds, age seconds ago, on vcpu (the
     job's first core, where a faked probe runs) under load, judged at factor."""
     when = (datetime.now(UTC) - timedelta(seconds=age)).isoformat(timespec="seconds")
-    cpus = sorted(os.sched_getaffinity(0))
+    cpus = sorted(machinespeed.cores.allowed())
     vcpu = cpus[0] if vcpu is None else vcpu
     fields = [when, seconds, seconds, "-", heavy_span(cpus), vcpu, load, mark, factor]
     return "\t".join(map(str, fields)) + "\n"
@@ -532,8 +550,7 @@ def alert_state(**state):
 
 def first_cell(index=0):
     """The kept usual times' key for the job's first core under load bucket index."""
-    # macOS has no sched_getaffinity; core 0 lets the module import there.
-    first = min(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 0
+    first = min(machinespeed.cores.allowed())
     return f"{first}:{index}"
 
 
@@ -1050,7 +1067,9 @@ def test_in_a_worktree_of_llm_toolbox_its_own_copy_stands(tmp_path):
 def proc_stat(ticks):
     """A /proc/stat with `ticks` user ticks on every core of this process's."""
     lines = ["cpu  0 0 0 0 0 0 0 0"]
-    lines += [f"cpu{cpu} {ticks} 0 0 1000 0 0 0 0" for cpu in os.sched_getaffinity(0)]
+    lines += [
+        f"cpu{cpu} {ticks} 0 0 1000 0 0 0 0" for cpu in machinespeed.cores.allowed()
+    ]
     return "\n".join(lines) + "\n"
 
 

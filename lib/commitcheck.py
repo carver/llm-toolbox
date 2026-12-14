@@ -21,6 +21,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import NamedTuple
 
+import cores
 import heavyjobs
 import heavyqueue
 import passrecord
@@ -249,10 +250,10 @@ def passes_in_a_job(argv, env, top, front):
         f"It needs heavy's queue, so it runs in a job{' at its front' if front else ''}.",
         flush=True,
     )
-    cores = os.sched_getaffinity(0)
+    before = cores.allowed()
     begun = time.time()
     with ExitStack() as stack:
-        stack.callback(restore_cores, cores)
+        stack.callback(restore_cores, before)
         asked = time.monotonic()
         try:
             turn = heavyqueue.turn(command="wt-ship's checks", hint=False, front=front)
@@ -327,8 +328,8 @@ def print_pauses(begun):
     return bool(found)
 
 
-def restore_cores(cores):
+def restore_cores(before):
     """Give this process back the cores it had before a job pinned it; a failure only
     leaves it on fewer, as on_one_core's does in agent-commit-gate."""
     with suppress(OSError):
-        os.sched_setaffinity(0, cores)
+        cores.pin(before)

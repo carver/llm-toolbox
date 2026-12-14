@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from conftest import linux_only
+from conftest import linux_only, macos_only
 
-# Drives X11 (Xvfb, xdotool) or Wayland (weston).
-pytestmark = linux_only("gui-shot drives X11 or Wayland")
+# The real runs drive X11 (Xvfb, xdotool) or Wayland (weston).
+drives_a_display = linux_only("gui-shot drives X11 or Wayland")
 
 SCRIPT = Path(__file__).resolve().parent / "bin" / "gui-shot"
 loader = importlib.machinery.SourceFileLoader("gui_shot", str(SCRIPT))
@@ -59,6 +59,17 @@ def run_tool(*args, tmp_path):
     )
 
 
+@macos_only("the Linux-only refusal")
+def test_off_linux_it_says_it_is_linux_only(tmp_path):
+    result = run_tool("--", "true", tmp_path=tmp_path)
+    assert result.returncode == 3
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
+    assert "Linux only" in result.stderr
+    assert "apt-get" not in result.stderr
+
+
+@drives_a_display
 @pytest.mark.skipif(
     not have("Xvfb", "xdotool", "import", "xeyes"), reason="x11 tools missing"
 )
@@ -84,6 +95,7 @@ def test_x11_run_takes_named_and_final_shots(tmp_path):
     assert (tmp_path / "final.png").stat().st_size > 0
 
 
+@drives_a_display
 @pytest.mark.skipif(
     not have("weston", "weston-screenshooter", "weston-simple-shm"),
     reason="weston missing",
@@ -102,6 +114,7 @@ def test_wayland_run_takes_a_shot(tmp_path):
     assert (tmp_path / "final.png").stat().st_size > 0
 
 
+@drives_a_display
 def test_app_that_never_opens_a_window_times_out(tmp_path):
     if not have("Xvfb", "xdotool", "import"):
         pytest.skip("x11 tools missing")

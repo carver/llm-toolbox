@@ -153,11 +153,7 @@ def diff(old_dir: Path, new_dir: Path) -> tuple[list[FileStat], str]:
     stats, patch = [], []
     for rel in sorted(old.keys() | new.keys()):
         before, after = _lines(old.get(rel)), _lines(new.get(rel))
-        # /dev/null names the missing side of an added or deleted file: macOS's
-        # patch can't recreate a deleted file in reverse from a/ and b/ names alone.
-        source = f"a/{rel}" if rel in old else "/dev/null"
-        target = f"b/{rel}" if rel in new else "/dev/null"
-        hunk = list(difflib.unified_diff(before, after, source, target))
+        hunk = list(difflib.unified_diff(before, after, f"a/{rel}", f"b/{rel}"))
         if not hunk:
             continue
         body = hunk[2:]
@@ -197,7 +193,7 @@ def write_patch(
 
 
 def run_patch(skill_dir: Path, patch: Path, *flags: str) -> bool:
-    """patch (GNU, or macOS's) on `skill_dir`; True when every hunk applied."""
+    """GNU patch on `skill_dir`; True when every hunk applied."""
     with patch.open() as diff_input:
         result = subprocess.run(
             [

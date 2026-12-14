@@ -195,6 +195,43 @@ def test_refresh_skips_the_cache(monkeypatch, tmp_path):
     assert downloads.calls == 2
 
 
+def test_the_workspace_cache_is_the_default_where_the_workspace_has_one(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "cache").mkdir()
+    monkeypatch.setattr(yt, "DEFAULT_CACHE", tmp_path / "cache" / "yt-transcript")
+    monkeypatch.delenv("YT_TRANSCRIPT_CACHE", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(yt, "download", Downloads([(1.5, "hi")]))
+    yt.fetch(ID)
+    assert (tmp_path / "cache" / "yt-transcript" / f"{ID}.json").exists()
+
+
+def test_without_the_workspace_cache_the_default_is_under_home(monkeypatch, tmp_path):
+    """As on a Mac, or any machine without /home/carver/code/claudedev/cache."""
+    monkeypatch.setattr(yt, "DEFAULT_CACHE", tmp_path / "cache" / "yt-transcript")
+    monkeypatch.delenv("YT_TRANSCRIPT_CACHE", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(yt, "download", Downloads([(1.5, "hi")]))
+    yt.fetch(ID)
+    assert (tmp_path / "home" / ".cache" / "yt-transcript" / f"{ID}.json").exists()
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_cache_it_cant_write_is_a_one_line_error(monkeypatch, capsys, tmp_path):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("YT_TRANSCRIPT_CACHE", str(tmp_path / "file" / "sub"))
+    downloads = Downloads([(1.5, "hi")])
+    monkeypatch.setattr(yt, "download", downloads)
+    code = yt.main([ID])
+    out, err = capsys.readouterr()
+    assert code == 4
+    assert out == ""
+    assert len(err.splitlines()) == 1
+    assert "YT_TRANSCRIPT_CACHE" in err
+    assert downloads.calls == 0
+
+
 def test_a_failed_fetch_caches_nothing(monkeypatch, tmp_path):
     monkeypatch.setenv("YT_TRANSCRIPT_CACHE", str(tmp_path))
     monkeypatch.setattr(yt, "download", Downloads(yt.TryLater("blocked")))

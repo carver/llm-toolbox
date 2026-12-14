@@ -1237,9 +1237,11 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
 - **yt-transcript**: prints a YouTube video's captions, or the ones around
   the URL's timestamp (90 seconds before, 60 after, by default), each line
   prefixed with its clock time. For finding what a video said at a moment
-  someone bookmarked. Caches each transcript in `claudedev/cache/yt-transcript/`
-  (`$YT_TRANSCRIPT_CACHE` overrides), and exits 3 when YouTube refuses the
-  request (it blocks IPs that fetch a lot), so callers can retry later.
+  someone bookmarked. Caches each transcript in `claudedev/cache/yt-transcript/`,
+  or `~/.cache/yt-transcript/` on a machine without the workspace's `cache/`
+  (`$YT_TRANSCRIPT_CACHE` overrides), exits 3 when YouTube refuses the
+  request (it blocks IPs that fetch a lot), so callers can retry later, and 4
+  when it can't write the cache.
 
 - **gh**: a shim that `install.py` puts ahead of GitHub's gh on PATH. gh caches
   API responses (`gh api --cache`) and serves a cached `401` ("Bad

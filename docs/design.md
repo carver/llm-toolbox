@@ -324,9 +324,9 @@ time, now go through `lib/procinfo.py`.
   `""`, and a holder whose process can't be read is never gone. Calling a live
   holder gone lets two jobs into one lane or two landings into one main tree;
   calling a dead one alive only waits. So `ps` says "no such process" only by exiting
-  1 with nothing on either stream (procinfo, below); Apple's ps exits 0 printing
-  nothing after `Failure calling sysctl` (adv_cmds ps.c), which read as gone until
-  review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
+  1 with nothing on either stream, and a failed `ps` only when getpgid says so too
+  (procinfo, below); Apple's ps exits 0 printing nothing after `Failure calling
+  sysctl` (adv_cmds ps.c), which read as gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
   asks inside its lock, so a hung one would stall every session's queue.
 - A process that can't read its own start writes no holder line: one with an
   empty start reads as gone to every other process. `own_start` reads again once,
@@ -2327,10 +2327,13 @@ processes there, and its parsers against text the runner printed.
   zombie without a `ps`. A state that can't be read (a `ps` that failed) counts as
   running while the pid exists: only "no such process" or a zombie ends a wait.
 - `ps -p` with no such process exits 1 with nothing on either stream (on the
-  runner, `ps -p 99998`), and that alone is "no such process". Any other exit, an
-  exit 0 with nothing on stdout (Apple's ps returns 0 after `Failure calling
-  sysctl`), or a `ps` past `PS_SECONDS` (5 s, about a thousand times a status's
-  6 ms) raises Unknown.
+  runner, `ps -p 99998`), and that is "no such process". Any other exit, an exit 0
+  with nothing on stdout (Apple's ps returns 0 after `Failure calling sysctl`), or
+  a `ps` past `PS_SECONDS` (5 s, about a thousand times a status's 6 ms) is a
+  failure, which raises Unknown unless getpgid, the kernel's answer, says there is
+  no such process (a zombie, too, on macOS). macOS's ps fails for a pid past its
+  PID_MAX (99999): the tests' made-up pid 999999 read as a live job until this
+  fallback.
 - The caller's ancestors come from the same listing as the processes matched, and
   a link missing from it raises: safekill, safeps and waitone then act on nothing
   and exit 5. Linux ends the walk at a failed read, as it always has. On the

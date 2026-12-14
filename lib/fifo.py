@@ -67,6 +67,21 @@ def stopped(pid):
     return bool(now) and now.state == procinfo.STOPPED
 
 
+OWN_STARTS = {}  # pid -> its start, once read: own_start's
+
+
+def own_start(pid):
+    """started(pid) for this process's own pid, read once: a start can't change, and
+    each take of the lock records its taker, which on macOS would cost a ps inside
+    the lock. One that can't be read is read again next time."""
+    if pid not in OWN_STARTS:
+        start = started(pid)
+        if not start:
+            return start
+        OWN_STARTS[pid] = start
+    return OWN_STARTS[pid]
+
+
 class Holder(NamedTuple):
     """Who holds a slot or a queue entry: the session and since when, then the host,
     PID and start time of the process holding it."""
@@ -80,7 +95,7 @@ class Holder(NamedTuple):
     @classmethod
     def now(cls, session):
         pid = str(os.getpid())
-        return cls(session, stamp(), socket.gethostname(), pid, started(pid))
+        return cls(session, stamp(), socket.gethostname(), pid, own_start(pid))
 
     @classmethod
     def mine(cls):

@@ -375,6 +375,28 @@ def test_a_holder_whose_process_cant_be_read_is_never_gone(
     assert not fifo.stopped(sleeper.pid)
 
 
+def test_taking_the_lock_again_reads_the_takers_own_start_once(tmp_path):
+    """Its start can't change, and on macOS each read is a ps, run inside the lock."""
+    script = (
+        f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
+        "import pathlib, fifo, procinfo\n"
+        "calls, status = [], procinfo.status\n"
+        "procinfo.status = lambda pid: calls.append(pid) or status(pid)\n"
+        "for _ in range(5):\n"
+        f"    with fifo.locked(pathlib.Path({str(tmp_path)!r})):\n"
+        "        pass\n"
+        "print(len(calls))\n"
+    )
+    counted = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert counted.stdout.strip() == "1", counted
+
+
 def test_a_holder_line_reads_back_as_the_same_live_holder():
     mine = fifo.Holder.mine()
     parsed = fifo.Holder.parse(mine.line())

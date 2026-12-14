@@ -503,6 +503,23 @@ def test_local_fast_forwards_the_main_tree_and_releases_its_claim(setup):
     assert wt.exists()
 
 
+def test_a_landing_that_cant_read_its_own_start_stops_in_one_line(
+    setup, unreadable_processes
+):
+    """Its flag would name it with no start, which every other session reads as
+    gone, letting a second landing into the main tree."""
+    _, main, wt, _ = setup
+    before = main_head(main)
+    commit(wt, "a.py", "x = 1\n", "Add a")
+
+    done = ship(wt, "--local", env=unreadable_processes)
+
+    assert done.returncode == 1, done
+    assert done.stderr.count("\n") == 1 and "start time" in done.stderr, done.stderr
+    assert main_head(main) == before
+    assert not flag(main).exists()
+
+
 def test_the_notice_names_directories_with_counts_not_every_file(setup):
     _, _, wt, _ = setup
     for path in ("bin", "skills/build"):

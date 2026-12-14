@@ -2,17 +2,18 @@
 times, and which ones work in a folder.
 
 On Linux each fact is read from /proc (_ProcBackend). Elsewhere (macOS) it comes from
-`ps` and `lsof`, run with LC_ALL=C (_PsBackend): a listing takes two calls, one for
-the fixed-width columns and one for the command lines, since a column that can hold
-spaces must come last; a single process's state takes one `ps -p`. The backend is
-chosen once, at import, by whether /proc/self/stat exists, and the functions here
-ask it.
+`ps` and `lsof`, run with LC_ALL=C, and ps with TZ=UTC0 (_PsBackend): a listing takes
+two calls, one for the fixed-width columns and one for the command lines, since a column
+that can hold spaces must come last; a single process's state takes one `ps -p`. The
+backend is chosen once, at import, by whether /proc/self/stat exists, and the functions
+here ask it.
 
 Each process can be read or not: another user's may hide its facts, and any may exit
 mid-read. A fact that can't be read is left out, never guessed, so a caller that
 spares some processes (the caller and its ancestors) spares no fewer than it should.
 """
 
+import calendar
 import os
 import subprocess
 from collections.abc import Container, Iterable
@@ -23,6 +24,26 @@ LINUX = Path("/proc/self/stat").exists()
 PROC = Path("/proc")
 RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
 LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026
+# How long a ps may take before it counts as failed. fifo runs one inside its lock,
+# so a hung ps would stall every session's queue; a status takes about 6 ms on
+# GitHub's macOS runner and a listing of every process tens of ms, so 5 s spares a
+# slow ps on a loaded machine yet holds the lock no longer than a waiter waits
+# before it names the holder (FIFO_LOCK_SECONDS, 5 by default).
+PS_SECONDS = 5.0
+MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
 
 
 class Unknown(OSError):
@@ -45,10 +66,10 @@ class Status(NamedTuple):
     parent: int
     group: int
     state: str  # RUNNING, STOPPED or ZOMBIE
-    # The same for the process's whole life. On Linux it is the start in clock ticks
-    # since boot, so a reused pid has another; macOS's ps tells it (lstart) to the
-    # second, so a pid reused within a second has the same one, a weaker guarantee
-    # lib/fifo.py must allow for before it relies on it.
+    # The same for the process's whole life, and one word. On Linux it is the start
+    # in clock ticks since boot, so a reused pid has another; elsewhere the epoch
+    # second ps tells (lstart), so a pid reused within a second has the same one, a
+    # weaker guarantee lib/fifo.py allows for.
     start: str
     age: float  # seconds since it started
 
@@ -172,9 +193,9 @@ class _ProcBackend:
     def status(self, pid: int) -> Status | None:
         try:
             stat = (PROC / str(pid) / "stat").read_bytes()
-            uptime = (PROC / "uptime").read_bytes()
         except (FileNotFoundError, ProcessLookupError):
             return None
+        uptime = (PROC / "uptime").read_bytes()  # its failure isn't the process's end
         fields = stat[stat.rindex(b")") + 2 :].split()
         start = fields[19]  # stat field 22, starttime, in clock ticks since boot
         tick = os.sysconf("SC_CLK_TCK")
@@ -259,9 +280,15 @@ class _PsBackend:
         return [int(kid) for kid in done.stdout.split()]
 
     def status(self, pid: int) -> Status | None:
-        return parse_status(
-            _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
-        )
+        try:
+            text = _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
+        except Unknown:
+            # The kernel's own answer: no such process (on macOS, or a zombie,
+            # which has ended too), so the failure hides nothing.
+            if not exists(pid):
+                return None
+            raise
+        return parse_status(text)
 
     def inside(self, folder: Path) -> set[int]:
         return {
@@ -280,18 +307,33 @@ class _PsBackend:
 
 
 def _ps(*args: str) -> str:
-    """ps's output, in the C locale. A ps that fails other than by finding no such
-    process (exit 1 with nothing printed) raises Unknown."""
-    done = subprocess.run(
-        ["ps", *args],
-        capture_output=True,
-        env={**os.environ, "LC_ALL": "C"},
-        check=False,
-    )
-    out = done.stdout.decode(errors="replace")
-    if done.returncode and (done.returncode != 1 or out.strip()):
+    """ps's output, in the C locale and in UTC, so lstart reads the same whatever the
+    caller's time zone, with no hour that daylight saving time repeats; "" when it
+    found no such process: exit 1 with nothing on either stream, as the runner's
+    `ps -p 99998` did. Anything else that isn't exit 0 with output raises Unknown,
+    as does a ps that takes over PS_SECONDS: Apple's ps exits 0 printing nothing
+    after "Failure calling sysctl" (adv_cmds ps.c), and exits 1 with a message
+    from its errx calls."""
+    try:
+        done = subprocess.run(
+            ["ps", *args],
+            capture_output=True,
+            env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"},
+            check=False,
+            timeout=PS_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
         raise Unknown(
-            f"ps {' '.join(args)} failed: {done.stderr.decode(errors='replace').strip()}"
+            f"ps {' '.join(args)} gave no answer in {PS_SECONDS:g} s"
+        ) from None
+    out = done.stdout.decode(errors="replace")
+    err = done.stderr.decode(errors="replace").strip()
+    if done.returncode == 1 and not out.strip() and not err:
+        return ""
+    if done.returncode or not out.strip():
+        raise Unknown(
+            f"ps {' '.join(args)} exited {done.returncode}:"
+            f" {err or 'no output and no reason given'}"
         )
     return out
 
@@ -338,16 +380,27 @@ def parse_listing(fields: str, args: str) -> dict[int, Process]:
 def parse_status(text: str) -> Status | None:
     """A process's state from `ps -p PID -o ppid=,pgid=,stat=,etime=,lstart=`, None when
     ps printed nothing (no such process), Unknown when what it printed doesn't parse.
-    lstart, the start to the second (`Sun Dec 13 22:18:45 2026`), comes last because
-    it holds spaces."""
+    lstart, the start to the second (`Sun Dec 13 22:18:45 2026`, in UTC as _ps runs
+    it), comes last because it holds spaces; the start is its epoch second."""
     if not text.strip():
         return None
     parent, group, state, etime, *start, rest = _columns(text, 4 + LSTART)
     if rest.strip():
         raise Unknown(f"ps printed a status that doesn't parse: {text.strip()[:80]!r}")
     return Status(
-        _number(parent), _number(group), _state(state), " ".join(start), _seconds(etime)
+        _number(parent), _number(group), _state(state), _epoch(start), _seconds(etime)
     )
+
+
+def _epoch(lstart: list[str]) -> str:
+    """lstart's words (`Sun Dec 13 22:18:45 2026`, a UTC time) as epoch seconds, read
+    without the locale's names; Unknown when they aren't such a time."""
+    _, month, day, clock, year = lstart
+    if month not in MONTHS or clock.count(":") != 2:
+        raise Unknown(f"ps printed {' '.join(lstart)!r} where a start time belongs")
+    hour, minute, second = (_number(part) for part in clock.split(":"))
+    moment = (_number(year), MONTHS.index(month) + 1, _number(day))
+    return str(calendar.timegm((*moment, hour, minute, second)))
 
 
 def _columns(line: str, fixed: int) -> list[str]:

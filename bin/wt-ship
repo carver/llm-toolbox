@@ -194,6 +194,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import commitcheck
 import fifo
 import foldable
+import procinfo
 import procmatch
 from commitcheck import git, named, out
 from fifo import Holder
@@ -1027,7 +1028,13 @@ def claim(main_path, wait):
     flag or entry whose process has ended is cleared, and an entry cut short."""
     exclude_flag(main_path)
     path = Path(main_path) / FLAG
-    me = Holder.mine()
+    try:
+        me = Holder.mine()
+    except procinfo.Unknown as error:
+        raise Stop(
+            f"Can't name this run in the main tree's flag: {error}. Run `{RERUN}`"
+            " again."
+        ) from None
     folder = common_dir(main_path) / QUEUE
     entry = None
     mine = None

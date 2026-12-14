@@ -71,6 +71,7 @@ import heavyhistory
 import heavyjobs
 import machinespeed
 import perfpromises
+import procinfo
 from cores import span
 from fifo import Holder
 
@@ -670,12 +671,18 @@ def turn(
     are quiet enough (Lull), and otherwise waits at the front, with no PR hint, and
     starts at its first quiet sample once it heads the lane. A body that calls
     job.exited(0) has its run remembered. Raises QueueError when the queue's folder
-    can't be used."""
+    can't be used, or this process's start time can't be read (fifo.own_start)."""
     if inside_job():
         if alone:
             note("heavy: --alone does nothing inside a job, which runs at once.")
         yield Job(sorted(cores.allowed()), dict(os.environ), nested=True)
         return
+    try:
+        # Read before any path that names this heavy (its entry, its slot, the
+        # HEAVY_SLOT of a run outside the queue), each of which reuses the read.
+        fifo.own_start()
+    except procinfo.Unknown as error:
+        raise QueueError(str(error)) from None
     joined = time.time()
     cpus = sorted(cores.allowed())
     lane = "long" if long and split(cpus) else "normal"

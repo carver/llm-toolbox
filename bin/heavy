@@ -679,7 +679,7 @@ def main(argv=None):
         return 128 + stopped.signum
     except heavyqueue.QueueError as error:
         print(
-            f"heavy: can't use its queue ({error}). Fix or remove it, then run again.",
+            f"heavy: can't use its queue ({error}). Fix that, then run again.",
             file=sys.stderr,
         )
         return 125

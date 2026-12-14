@@ -105,8 +105,10 @@ digest blanks by default.
 
 Claude Code gets the driver's access token as CLAUDE_CODE_OAUTH_TOKEN, so no copy of
 the refresh token leaves the driver's home; the run warns when it expires within 2
-hours. Codex gets a CODEX_HOME in the home holding the driver's auth.json without its
-refresh token, and a config of only model and model_reasoning_effort.
+hours. On macOS, which keeps Claude Code's login in the Keychain rather than
+~/.claude/.credentials.json, --harness claude can't run yet. Codex gets a CODEX_HOME
+in the home holding the driver's auth.json without its refresh token, and a config
+of only model and model_reasoning_effort.
 
 `digest` prints a run's transcripts compactly, in the order the sessions ran: each
 human turn (an answer typed into Claude Code's question dialog as "HUMAN (in the
@@ -124,8 +126,9 @@ as well (repeatable). The saved transcripts are left as they are.
 `cleanup NAME` removes a run's user, home, state folder and rule after a crash.
 
 Environment:
-  DRIVE_AGENT_ISOLATION      "none" (tests): no user, bwrap or iptables; the agent
-                             runs as the driver, in a home under DRIVE_AGENT_HOME_ROOT
+  DRIVE_AGENT_ISOLATION      "none" (tests, and any system but Linux): no user,
+                             bwrap or iptables; the agent runs as the driver, in a
+                             home under DRIVE_AGENT_HOME_ROOT
   DRIVE_AGENT_HOME_ROOT      where homes go with isolation none
   DRIVE_AGENT_TURN_LIMIT     seconds a turn may take (default 1200)
   DRIVE_AGENT_WAIT_LIMIT     seconds a wait_for_file turn waits for its file
@@ -143,8 +146,9 @@ Environment:
                              fails, naming it (30)
   HTTPS_PROXY, https_proxy   the proxy drive-agent's own proxy forwards through
 
-Needs tmux, and for isolation, passwordless sudo, bwrap (the bubblewrap package) and
-iptables. Exit status: 0 the run ended, 1 it failed (harness not ready, a turn
+Needs tmux, and for isolation, Linux, passwordless sudo, bwrap (the bubblewrap
+package) and iptables; elsewhere it refuses unless DRIVE_AGENT_ISOLATION=none.
+Exit status: 0 the run ended, 1 it failed (harness not ready, a turn
 timed out, a file it waited for never came, a question dialog it couldn't answer,
 a tmux command that didn't return, a setup error), 2 usage error. SIGUSR1 prints
 where each of its threads is to stderr, for a run that seems stuck; SIGTERM stops
@@ -1030,6 +1034,12 @@ class Claude(Harness):
         try:
             oauth = json.loads(path.read_text())["claudeAiOauth"]
         except (OSError, ValueError, KeyError):
+            if sys.platform == "darwin" and not path.exists():
+                raise Usage(
+                    f"no Claude Code login in {path}: macOS keeps the login in the"
+                    " Keychain, which drive-agent doesn't read, so --harness claude"
+                    " can't run here yet"
+                ) from None
             raise Usage(
                 f"no Claude Code login in {path}: log in with `claude` first"
             ) from None
@@ -2254,6 +2264,11 @@ def drive(args) -> int:
         raise Usage("tmux is missing")
 
     isolation = os.environ.get("DRIVE_AGENT_ISOLATION", "user")
+    if isolation != "none" and sys.platform != "linux":
+        raise Usage(
+            "isolation needs Linux (a system user, bwrap, iptables); set"
+            " DRIVE_AGENT_ISOLATION=none to run the agent as you, unisolated"
+        )
     box = NoBox(args.name) if isolation == "none" else Box(args.name)
     box.keep_home = args.keep_home
     box.hide += args.hide

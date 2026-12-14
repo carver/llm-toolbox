@@ -267,8 +267,9 @@ check and heavy-bench all failed there.
   is the affinity set, or every core where there is none; `pin()` pins where it can
   and says whether it did. Pinning is best effort: an unpinned job still gets its
   lane's core count in `CARGO_BUILD_JOBS`, so a build keeps to its share by
-  convention. `heavy status` says once that jobs aren't pinned, and a sharer's line
-  marks its cores `(not pinned)`; Linux's output is unchanged.
+  convention. `heavy status` says once, below the jobs it lists, that they aren't
+  pinned (with no job listed, nothing), and a sharer's line marks its cores `(not
+  pinned)`; Linux's output is unchanged.
 - The system decides which branch runs, by `hasattr(os, ...)`, never an environment
   variable, as for procmatch ("safekill's tests can signal only what they started"):
   Linux tests exercise the real calls and the macOS job the other branch. A Linux
@@ -2385,9 +2386,10 @@ one `xfail(strict=True)`.
 - A missing list file reads as an empty list. Other tests run copies of this
   conftest in projects of their own, which have no list. A list lost from the repo
   still shows: every listed test then fails on macOS unexpected.
-- Slow listed tests still run, rather than taking `xfail(run=False)`. About half the
-  macOS job's 22 minutes goes to listed tests waiting out their deadlines, but
-  running them is the only way to learn that a port made one pass.
+- Slow listed tests still run, rather than taking `xfail(run=False)`. In the macOS
+  job's 17 minutes of pytest, about a third of the test-seconds (869 of 2543) go to
+  listed tests waiting out their deadlines, but running them is the only way to
+  learn that a port made one pass.
 - A test of something macOS has no equivalent of, such as PID namespaces or heavy's
   speed probe (Linux-only by the owner's choice), takes `conftest.py`'s `linux_only`
   skip instead of a line. The list is for what a port will fix.

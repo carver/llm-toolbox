@@ -12,8 +12,9 @@
 # listed test that now passes, whose line goes. The junit artifact holds every
 # result: `gh run download RUN -n junit-macos`.
 #
-# The Suite step took 22 minutes when measured, about half of it listed tests waiting
-# out their deadlines; the 45-minute timeout leaves room for a slow runner.
+# The Suite step's pytest took 17 minutes when measured, about a third of its
+# test-seconds spent by listed tests waiting out their deadlines; the 45-minute
+# timeout leaves room for a slow runner.
 name: macOS
 
 on:

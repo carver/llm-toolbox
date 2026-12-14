@@ -3926,15 +3926,21 @@ def measuring(box):
     return tmp_path, env
 
 
+def waits_on_busy_cores(job, log):
+    """Check that heavy, past a deadline, still runs and waits on cores it said were
+    at least half busy: a reading under half would have started its job."""
+    assert job.poll() is None, log.read_text()
+    shares = re.findall(r"are (\d+)% busy", log.read_text())
+    assert shares and all(50 <= int(share) <= 100 for share in shares), log.read_text()
+
+
 def ran_or_waits_on_busy_cores(job, log, what):
     """job's (status, stdout) once it ends; or None, when the machine kept its cores
-    busy past wait_or_warn's deadline, after checking heavy said so with a share it
-    read: a reading under half busy would have started it."""
+    busy past wait_or_warn's deadline and heavy waits on them (waits_on_busy_cores)."""
     if wait_or_warn(lambda: job.poll() is not None, what, 60):
         out, _ = job.communicate(timeout=30)
         return job.returncode, out
-    shares = re.findall(r"are (\d+)% busy", log.read_text())
-    assert shares and all(50 <= int(share) <= 100 for share in shares), log.read_text()
+    waits_on_busy_cores(job, log)
     return None
 
 
@@ -3970,9 +3976,13 @@ def test_with_no_stand_in_a_waiter_starts_once_the_holder_ends(measuring, backgr
     command, started, release = blocker(tmp_path, "a")
     log = tmp_path / "err"
 
-    holder = background("--", *command, stderr=tmp_path / "holder.err")
-    if not wait_or_warn(started.exists, "the holder never started", 60):
+    holder_log = tmp_path / "holder.err"
+    holder = background("--", *command, stderr=holder_log)
+    begun = lambda: started.exists() or holder.poll() is not None
+    if not wait_or_warn(begun, "the holder never started", 60):
+        waits_on_busy_cores(holder, holder_log)
         return
+    assert started.exists(), holder_log.read_text()
     waiter = background("--", "sh", "-c", "echo b", stderr=log)
     wait_until(lambda: len(entries(tmp_path)) == 1, "the waiter to queue")
     release.touch()

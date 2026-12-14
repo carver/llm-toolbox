@@ -2,7 +2,8 @@
 quiet, and lets a second job share a lane, niced, when there's room. The tests run it
 as a process with its queue in tmp_path, files standing in for how busy the cores are
 (HEAVY_BUSY) and for free memory (HEAVY_MEMINFO, too little to share unless a test
-asks for the `sharing` fixture), and short waits."""
+asks for the `sharing` fixture), and short waits. The tests at the end (`measuring`)
+run it with none of the stand-ins, reading the system as heavy does on a live run."""
 
 import json
 import math

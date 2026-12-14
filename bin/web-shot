@@ -681,13 +681,13 @@ CHROMIUM_CACHES = (
 
 def cached_chromium():
     """The newest Chromium in Playwright's cache, or None."""
-    found = [
-        (int(revision), browser)
-        for folder, inside in CHROMIUM_CACHES
-        for cache in [Path.home() / folder]
-        for browser in cache.glob(f"chromium-*/{inside}")
-        if (revision := browser.relative_to(cache).parts[0].split("-", 1)[1]).isdigit()
-    ]
+    found = []
+    for folder, inside in CHROMIUM_CACHES:
+        cache = Path.home() / folder
+        for browser in cache.glob(f"chromium-*/{inside}"):
+            revision = browser.relative_to(cache).parts[0].split("-", 1)[1]
+            if revision.isdigit():
+                found.append((int(revision), browser))
     return max(found)[1] if found else None
 
 

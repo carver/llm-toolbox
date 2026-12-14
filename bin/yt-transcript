@@ -41,7 +41,7 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-FAILED, USAGE, LATER, CACHE = 1, 2, 3, 4
+FAILED, USAGE, LATER, UNWRITABLE = 1, 2, 3, 4
 # The library's errors that mean the video itself has no transcript to give.
 # Any other failure (a block, a network error, a page it can't parse) may pass.
 NO_TRANSCRIPT = {
@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
             " to a folder you can write",
             file=sys.stderr,
         )
-        return CACHE
+        return UNWRITABLE
     at = args.at if args.at is not None else stamp
     for segment in window(segments, at, args.before, args.after):
         print(format_segment(segment))

@@ -18,8 +18,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.3
-      - name: Fifteen runs
+      - name: Fifteen runs, beside three busy loops as the full suite's load
         run: |
+          for _ in 1 2 3; do (while :; do :; done) & done
           tests=(
             "test_agent_commit_gate.py::test_a_check_whose_queued_work_takes_seconds_waits_at_the_queues_front"
             "test_heavy.py::test_a_killed_waiter_doesnt_hold_up_the_queue"
@@ -44,15 +45,16 @@ jobs:
         run: |
           python3 - <<'PY'
           import collections, glob, xml.etree.ElementTree as ET
-          tally = collections.defaultdict(lambda: [0, 0])
+          tally = collections.defaultdict(lambda: [0, 0, 0])
           for path in sorted(glob.glob("junit-*.xml")):
               for case in ET.parse(path).iter("testcase"):
                   name = f"{case.get('classname')}::{case.get('name')}"
                   failed = any(case.find(tag) is not None for tag in ("failure", "error"))
-                  tally[name][1 if failed else 0] += 1
+                  skipped = case.find("skipped") is not None
+                  tally[name][1 if failed else 2 if skipped else 0] += 1
           bad = 0
-          for name, (passed, failed) in sorted(tally.items()):
-              print(f"{passed:3d} pass {failed:3d} fail  {name}")
+          for name, (passed, failed, skipped) in sorted(tally.items()):
+              print(f"{passed:3d} pass {failed:3d} fail {skipped:3d} skip  {name}")
               bad += failed
           raise SystemExit(1 if bad else 0)
           PY

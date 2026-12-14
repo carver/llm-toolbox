@@ -28,9 +28,15 @@ bin/skills-news, which emails what changed upstream, so you know when an
 `machine-speed probe` every 5 minutes, which emails when the host throttles the
 CPU, and sets Claude Code's statusLine to `status-line` (context size and the
 machine's speed) when none is set, or when it is the `machine-speed line` set before.
+Ends with a WARNING line for ~/.local/bin missing from PATH, and for a python3 on
+PATH missing or older than the tools need (3.11); it installs either way.
 
     python3 install.py [--update]
 """
+
+# Postponed annotations, so an old python3 (macOS's own is 3.9) runs this far
+# enough to warn that it is too old for the tools.
+from __future__ import annotations
 
 import argparse
 import json
@@ -52,6 +58,9 @@ SKILLS_DST = Path.home() / ".claude" / "skills"
 AGENTS_SKILLS_DST = Path.home() / ".agents" / "skills"
 BIN_SRC = REPO / "bin"
 BIN_DST = Path.home() / ".local" / "bin"
+# The oldest python3 the tools in bin/ run on: tomllib, datetime.UTC and
+# contextlib.chdir came in 3.11.
+MIN_PYTHON = (3, 11)
 GUIDELINES_SRC = REPO / "GLOBAL_CLAUDE.md"
 GUIDELINES_DSTS = [
     Path.home() / ".claude" / "CLAUDE.md",
@@ -297,6 +306,52 @@ def link_skills() -> int:
                 continue
             conflicts += link_one(skill, dst_dir / skill.name)
     return conflicts
+
+
+def python3_version() -> tuple[int, int] | None:
+    """The (major, minor) of the python3 on PATH, or None when there is none."""
+    try:
+        run = subprocess.run(
+            ["python3", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    major, _, minor = run.stdout.strip().partition(".")
+    if not (major.isdigit() and minor.isdigit()):
+        return None
+    return int(major), int(minor)
+
+
+def check_environment() -> None:
+    """Says, a WARNING line each, what the tools need that this machine lacks:
+    ~/.local/bin on PATH, and a python3 there new enough for them. It never stops
+    the install."""
+    on_path = {
+        Path(p).expanduser().resolve()
+        for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p
+    }
+    if BIN_DST.resolve() not in on_path:
+        say(
+            f"WARNING {BIN_DST} is not on PATH, so shells won't find the tools: add"
+            ' export PATH="$HOME/.local/bin:$PATH" to your shell\'s profile'
+        )
+    version = python3_version()
+    need = ".".join(map(str, MIN_PYTHON))
+    if version is None:
+        say(
+            f"WARNING no python3 on PATH; the tools need Python {need} or later:"
+            " brew install python"
+        )
+    elif version < MIN_PYTHON:
+        say(
+            f"WARNING python3 on PATH is {version[0]}.{version[1]}; the tools need"
+            f" {need} or later: brew install python, and put it first on PATH"
+        )
 
 
 def is_tool(path: Path) -> bool:
@@ -640,6 +695,7 @@ def main(argv=None):
     )
     failures = install_third_party_skills() + enable_git_hooks() + install_cron()
     failures += update_third_party_skills() if args.update else apply_skill_patches()
+    check_environment()
     if conflicts:
         say(f"{conflicts} link(s) not made -- resolve the conflicts above by hand")
     return 1 if conflicts or failures else 0

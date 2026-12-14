@@ -909,3 +909,66 @@ def test_links_prints_nothing_when_nothing_changed(dirs, tools, capsys):
     assert install.main(["--links"]) == 0
 
     assert capsys.readouterr().out == ""
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A PATH of fake folders, a python3 that says it is the version written to
+    `version`, and BIN_DST at a home of the test's own: (bin_dst, path, version)."""
+    bin_dst = tmp_path / "home" / ".local" / "bin"
+    bin_dst.mkdir(parents=True)
+    monkeypatch.setattr(install, "BIN_DST", bin_dst)
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    version = tmp_path / "version"
+    version.write_text("3.12\n")
+    (fake / "python3").write_text(f'#!/bin/sh\ncat "{version}"\n')
+    (fake / "python3").chmod(0o755)
+    path = [str(fake), "/usr/bin", "/bin"]
+    return bin_dst, path, version
+
+
+def test_a_machine_with_what_the_tools_need_gets_no_warning(
+    machine, monkeypatch, capsys
+):
+    bin_dst, path, _ = machine
+    monkeypatch.setenv("PATH", os.pathsep.join([*path, str(bin_dst)]))
+    install.check_environment()
+    assert capsys.readouterr().out == ""
+
+
+def test_local_bin_off_path_gets_one_warning_naming_the_fix(
+    machine, monkeypatch, capsys
+):
+    bin_dst, path, _ = machine
+    monkeypatch.setenv("PATH", os.pathsep.join(path))
+    install.check_environment()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1
+    assert "WARNING" in out[0] and str(bin_dst) in out[0]
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in out[0]
+
+
+@pytest.mark.parametrize("version", ["3.9", "3.10"])
+def test_a_python3_older_than_3_11_gets_one_warning_naming_the_fix(
+    machine, monkeypatch, capsys, version
+):
+    bin_dst, path, written = machine
+    written.write_text(f"{version}\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([*path, str(bin_dst)]))
+    install.check_environment()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1
+    assert f"python3 on PATH is {version}" in out[0]
+    assert "3.11" in out[0] and "brew install python" in out[0]
+
+
+def test_no_python3_on_path_gets_one_warning(machine, monkeypatch, tmp_path, capsys):
+    bin_dst, _, _ = machine
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(empty), str(bin_dst)]))
+    install.check_environment()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1
+    assert "no python3 on PATH" in out[0]

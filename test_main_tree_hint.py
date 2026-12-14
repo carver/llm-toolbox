@@ -94,6 +94,15 @@ def test_an_edit_through_a_link_to_a_main_tree_gets_a_note(main):
     assert f"a.py is in {main}, r's main tree" in note
 
 
+def test_an_edit_of_a_link_to_a_file_in_a_main_tree_names_both(main):
+    """As ~/.claude/CLAUDE.md, a link to a repo's GLOBAL_CLAUDE.md."""
+    link = main.parent / "CLAUDE.md"
+    link.symlink_to(main / "a.py")
+    note = hint(main.parent, "Edit", {"file_path": str(link)})
+    assert note is not None
+    assert f"{link} (a link to a.py) is in {main}, r's main tree" in note
+
+
 def test_a_notebook_edit_is_found_by_its_notebook_path(main):
     assert hint(main, "NotebookEdit", {"notebook_path": str(main / "n.ipynb")})
 

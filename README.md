@@ -920,8 +920,10 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   -i`, `perl -i`, a `>` or `>>` redirection, `tee`, apply-edits), into the main
   tree of a repo with an agent check, it adds a note for the agent: the change
   stays there uncommitted, so leave it, tell the user, and carry on in a
-  worktree. Ignored files, `.git/` and the states agent-commit-gate lets a
-  commit through in get none. It never blocks.
+  worktree. A link into a main tree, such as `~/.claude/CLAUDE.md`, counts by
+  the file it points to, and the note names both. Ignored files, `.git/` and
+  the states agent-commit-gate lets a commit through in get none. It never
+  blocks.
 - **repo-docs-hint**: a Claude Code hook, which `install.py` registers. Claude
   Code loads CLAUDE.md and AGENTS.md for the session's own folder only; when a
   call works in another of the workspace's repos or its worktree (Read, Edit,

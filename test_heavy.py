@@ -1023,6 +1023,65 @@ def test_where_jobs_arent_pinned_status_reads_a_lanes_share_as_the_machines(
     assert lane_line.endswith("the machine 0% busy" if not pinned else ": 0% busy")
 
 
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_waiter_names_the_machines_cores(
+    box, background, unpinnable, system
+):
+    """A long job's lane is the last quarter of the cores; unpinned, it waits for the
+    whole machine to go quiet, and its line says so."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    set_busy(busy, "0.9")
+    log = tmp_path / "err"
+
+    job = background("--long", "--", "true", script=script, stderr=log)
+    wait_until(has_text(log, "waiting for quiet cores"), "the busy reading")
+    job.kill()
+    finish(job)
+
+    watched = heavyqueue.split(CPUS)[1] if pinned else CPUS
+    assert f"waiting for quiet cores: {cores.span(watched)} are 90% busy" in (
+        log.read_text()
+    ), log.read_text()
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_few_seconds_job_names_the_machines_cores(
+    box, background, unpinnable, system
+):
+    """While a long job holds its quarter, the normal lane is the rest; a
+    --few-seconds job there, unpinned, waits for the whole machine to go quiet."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    long_cmd, long_started, long_release = blocker(tmp_path, "long")
+    normal_cmd, normal_started, normal_release = blocker(tmp_path, "normal")
+    holders = [background("--long", "--", *long_cmd)]
+    wait_until(long_started.exists, "the long job to start")
+    holders.append(background("--", *normal_cmd))
+    wait_until(normal_started.exists, "the normal job to start")
+    set_busy(busy, "0.9")
+    log = tmp_path / "err"
+
+    quick = background("--few-seconds", "--", "true", script=script, stderr=log)
+    wait_until(has_text(log, "averaged"), "the few-seconds job's reading")
+    quick.kill()
+    long_release.touch()
+    normal_release.touch()
+    for proc in (quick, *holders):
+        finish(proc)
+
+    watched = heavyqueue.split(CPUS)[0] if pinned else CPUS
+    assert f"heavy: cores {cores.span(watched)} averaged 90% busy over" in (
+        log.read_text()
+    ), log.read_text()
+
+
 def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
     _, _, env = box
 
@@ -2742,6 +2801,28 @@ def test_where_jobs_arent_pinned_an_alone_jobs_outside_work_is_the_machines(
     assert float(other) == (0.0 if pinned and split else 42.0), done.stderr
     whose = "its cores" if pinned else "the machine's cores"
     assert f"CPU-seconds of {whose}, " in done.stderr, done.stderr
+
+
+def test_where_jobs_arent_pinned_the_steal_share_is_of_the_machines_cores(
+    tmp_path, monkeypatch
+):
+    """The host stole a second on every core while a long job ran: unpinned, it read
+    every core's steal, so the share is of every core's time, not its quarter's."""
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    stat, sccache = tmp_path / "stat", tmp_path / "sccache"
+    stat.write_text("".join(f"cpu{cpu} 0 0 0 1000 0 0 0 0\n" for cpu in CPUS))
+    sccache.write_text("0\n")
+    monkeypatch.setenv("HEAVY_STAT", str(stat))
+    monkeypatch.setenv("HEAVY_SCCACHE_CPU", str(sccache))
+    monkeypatch.setattr(cores, "pinnable", lambda: False)
+
+    tally = heavyqueue.Tally(heavyqueue.split(CPUS)[1])
+    stat.write_text("".join(f"cpu{cpu} 0 0 0 1000 0 0 0 100\n" for cpu in CPUS))
+    used = tally.end()
+
+    assert used.steal == pytest.approx(len(CPUS))
+    assert tally.steal_share * used.seconds == pytest.approx(1.0)
 
 
 def test_where_jobs_arent_pinned_a_lanes_busy_share_is_the_machines(monkeypatch):

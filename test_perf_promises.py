@@ -1099,6 +1099,53 @@ def test_a_run_beside_heavy_other_work_is_logged_but_not_counted(tmp_path):
     assert logged.split("\t")[3].startswith("load=")
 
 
+def test_where_jobs_arent_pinned_the_load_is_a_share_of_the_machines_cores(tmp_path):
+    """A long job, on a quarter of the cores, that ran while every core gained 0.8 s
+    of busy time: unpinned, it read every core's, so its load is that busy time over
+    every core's run, not over its quarter's, which would read four times as busy."""
+    cpus = sorted(machinespeed.cores.allowed())
+    if len(cpus) < 4:
+        pytest.skip("needs at least 4 CPUs to split")
+    repo = make_repo(tmp_path / "proj", promise("nap", "^sh", 30))
+    stat, after, sccache = tmp_path / "stat", tmp_path / "after", tmp_path / "sccache"
+    stat.write_text(proc_stat(0))
+    after.write_text(proc_stat(80))
+    sccache.write_text("0\n")
+    unpinnable = tmp_path / "unpinnable-heavy"
+    unpinnable.write_text(
+        f"#!{sys.executable}\n"
+        "import runpy, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
+        "import cores\n"
+        "cores.pinnable = lambda: False\n"
+        f"runpy.run_path({str(HEAVY)!r}, run_name='__main__')\n"
+    )
+    unpinnable.chmod(0o755)
+
+    done = subprocess.run(
+        [str(unpinnable), "--long", "--", "sh", "-c", 'cp "$0" "$HEAVY_STAT"; sleep 1']
+        + [str(after)],
+        cwd=repo,
+        env=env(
+            HEAVY_STAT=str(stat),
+            HEAVY_SCCACHE_CPU=str(sccache),
+            HEAVY_CORES_USED="0",
+        ),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    (logged,) = log_of("proj", "nap").read_text().splitlines()
+    seconds, _, load = logged.split("\t")[1:4]
+    assert load.startswith("load="), logged
+    assert float(load.removeprefix("load=")) * float(seconds) == pytest.approx(
+        0.8, rel=0.15
+    ), logged
+
+
 # perf-promises status, over a prepared log
 
 

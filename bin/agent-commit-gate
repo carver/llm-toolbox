@@ -794,23 +794,16 @@ def on_one_core():
     """Pin this process, and so the check it starts, to the last core it may use, so
     a build the check starts outside the queue by mistake can't load the machine; its
     cores come back after. Where the system can't pin, the run goes on unpinned."""
-    before = cores.allowed()
-    try:
-        pinned = cores.pin({max(before)})
-    except OSError as error:
-        print(
-            f"agent-commit-gate: can't pin to one core ({error.strerror}), so the run"
-            " outside heavy's queue runs on any.",
-            file=sys.stderr,
-        )
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(cores.pinned({max(cores.allowed())}))
+        except OSError as error:
+            print(
+                f"agent-commit-gate: can't pin to one core ({error.strerror}), so the"
+                " run outside heavy's queue runs on any.",
+                file=sys.stderr,
+            )
         yield
-        return
-    try:
-        yield
-    finally:
-        if pinned:
-            with suppress(OSError):
-                cores.pin(before)
 
 
 class Run(NamedTuple):

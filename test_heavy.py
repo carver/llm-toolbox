@@ -485,6 +485,27 @@ def test_pin_keeps_this_process_to_the_cores_named():
         os.sched_setaffinity(0, before)
 
 
+@linux_only("CPU affinity")
+def test_pinned_holds_this_process_to_the_cores_only_inside_the_block():
+    before = os.sched_getaffinity(0)
+    last = max(before)
+
+    with cores.pinned({last}) as did:
+        inside = os.sched_getaffinity(0)
+
+    assert did is True
+    assert inside == {last}
+    assert os.sched_getaffinity(0) == before
+
+
+def test_pinned_without_affinity_says_it_pinned_nothing(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.delattr(os, "sched_setaffinity", raising=False)
+
+    with cores.pinned({0}) as did:
+        assert did is False
+
+
 def test_without_affinity_every_core_may_be_used_and_nothing_is_pinned(monkeypatch):
     # macOS has neither call; on Linux take them away to run the same branch.
     monkeypatch.delattr(os, "sched_getaffinity", raising=False)
@@ -904,7 +925,7 @@ def usual_cores(status_text, needle):
 
 CPUS = sorted(cores.allowed())
 # What a job's report shows for its cores and its OOM score, where the system has them.
-PINNED = CPUS if hasattr(os, "sched_getaffinity") else None
+PINNED = CPUS if cores.pinnable() else None
 OOM_FIRST = 1000 if Path("/proc/self/oom_score_adj").exists() else None
 BASE_NICE = os.nice(0)
 

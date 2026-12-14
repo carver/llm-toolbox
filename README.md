@@ -36,7 +36,10 @@ convention's home for them, and `GLOBAL_CLAUDE.md` to `~/.claude/CLAUDE.md`
 and `~/.agents/AGENTS.md`, so one file serves whichever convention a tool reads.
 Links, not copies, so an edit here is live straight away and `git pull` is the
 whole update story. A tool whose first line runs `uv run --script` needs uv on
-`PATH`, which finds or fetches a Python 3.12 or later for it.
+`PATH`, which finds or fetches a Python 3.12 or later for it; the others run
+on the `python3` on `PATH`, which must be 3.11 or later. The install ends with
+a warning line when `~/.local/bin` isn't on `PATH` or that `python3` is
+missing or older, and installs anyway.
 
 It also sets the user-scope Claude Code settings in `install.py`'s
 `SETTINGS_VALUES`, such as loading a repo's `AGENTS.md` alongside the

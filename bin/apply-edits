@@ -72,7 +72,9 @@ flags a new entry would clear. The mode is kept, and the index takes every file'
 copy in one write, or none.
 
 After writing, it checks each shell script (a .sh or .bash name, or a #! line that
-runs bash or sh) with `bash -n` or `sh -n`, and each Python file with Python's parser.
+runs bash or sh) with `bash -n` or `sh -n` (`dash -n` where dash is on PATH, as on
+macOS, whose sh is bash and parses what a POSIX sh refuses), and each Python file with
+Python's parser.
 When one parsed before the edit and doesn't now, it says so on stderr, `apply-edits:
 warning: PATH no longer parses: ERROR`, and still exits 0: the edit stays written.
 
@@ -86,6 +88,7 @@ import difflib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -312,6 +315,8 @@ def parse_error(path: Path, text: str) -> str | None:
     shell = shell_of(path, text)
     if shell is None:
         return None
+    if shell == "sh" and shutil.which("dash"):
+        shell = "dash"
     try:
         run = subprocess.run(
             [shell, "-n"], input=text, capture_output=True, text=True, check=False

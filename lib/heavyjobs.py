@@ -2,10 +2,11 @@
 afterwards: which jobs ran beside it, for whom, and how they got in.
 
 Each job a heavy queues or runs outside the queue adds two JSON lines to
-HEAVY_DIR/jobs.jsonl, one as it starts and one as it ends, sharing the job's `id`; a
-job whose heavy was killed leaves only the first; when it is this host's and began
-before this boot (btime in /proc/stat, or `sysctl kern.boottime` without /proc, or
-the HEAVY_STAT file in the tests), it ended by the boot. A heavy inside a job adds none: its work is the job's.
+HEAVY_DIR/jobs.jsonl, one as it starts and one as it ends, sharing the job's `id`; a job
+whose heavy was killed leaves only the first; when it is this host's and began before
+this boot (btime in /proc/stat, or `sysctl kern.boottime` without /proc, or the
+HEAVY_STAT file in the tests), it ended by the boot. A heavy inside a job adds none: its
+work is the job's.
 
 The start line holds when the job joined the queue (`joined`) and started (`at_start`),
 epoch seconds; the process (`session`, `pid`, `proc_start`, `host`, and `parents`, its

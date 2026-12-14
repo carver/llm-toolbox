@@ -1390,13 +1390,14 @@ def test_a_sharers_run_is_remembered_too(box, background, sharing):
 
 def fake_sccache(tmp_path):
     """An env whose RUSTC_WRAPPER is an sccache that logs each start-server call's
-    SCCACHE_IDLE_TIMEOUT and nice."""
+    SCCACHE_IDLE_TIMEOUT and nice (from ps: BSD's `nice` prints nothing)."""
     folder = tmp_path / "bin"
     folder.mkdir()
     log = tmp_path / "sccache.log"
     (folder / "sccache").write_text(
         "#!/bin/sh\n"
-        f'echo "$1 timeout=${{SCCACHE_IDLE_TIMEOUT-unset}} nice=$(nice)" >> "{log}"\n'
+        "niceness=$(ps -o nice= -p $$ | tr -d ' ')\n"
+        f'echo "$1 timeout=${{SCCACHE_IDLE_TIMEOUT-unset}} nice=$niceness" >> "{log}"\n'
     )
     (folder / "sccache").chmod(0o755)
     return log, {"RUSTC_WRAPPER": "sccache", "PATH": f"{folder}:{os.environ['PATH']}"}
@@ -1410,16 +1411,18 @@ def test_heavy_starts_sccache_so_it_never_idles_out(box):
 
     assert done.returncode == 0, done.stderr
     starts = log.read_text().splitlines() if log.exists() else []
-    # Once, by the outer heavy; none at all when the suite itself runs niced.
-    assert starts == (["--start-server timeout=0 nice=0"] if BASE_NICE == 0 else [])
+    # Once, by the outer heavy, which starts it at nice 0 or below (macOS's runner
+    # runs the suite below 0); none at all when the suite itself runs niced.
+    started = [f"--start-server timeout=0 nice={BASE_NICE}"]
+    assert starts == (started if BASE_NICE <= 0 else [])
 
 
 def test_a_niced_heavy_leaves_sccache_alone(box):
     tmp_path, _, env = box
     log, extra = fake_sccache(tmp_path)
 
-    done = subprocess.run(
-        ["nice", "-n", "5", str(SCRIPT), "--", "true"],
+    done = subprocess.run(  # at nice 5 or more, from a suite at any nice
+        ["nice", "-n", str(max(5, 5 - BASE_NICE)), str(SCRIPT), "--", "true"],
         env=env | extra,
         cwd=tmp_path,
         capture_output=True,

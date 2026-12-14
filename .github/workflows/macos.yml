@@ -42,6 +42,7 @@ jobs:
           uname -a
           python3 --version
           bash --version | head -1
+          echo "nice $(ps -o nice= -p $$)"
           git --version
           sudo -n true && echo "passwordless sudo" || echo "no passwordless sudo"
           which -a python3 git rg tmux gh flock timeout setsid pgrep crontab || true

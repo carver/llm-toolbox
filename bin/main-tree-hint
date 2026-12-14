@@ -181,7 +181,9 @@ def main():
     try:
         event = json.load(sys.stdin)
         places, by_repo = {}, {}
-        for path in dict.fromkeys(paths_of(event)):
+        # Real paths, as git gives the tree's top: macOS's /tmp is /private/tmp.
+        real = (Path(os.path.realpath(path)) for path in paths_of(event))
+        for path in dict.fromkeys(real):
             where = main_tree_of(path, places)
             if where is not None:
                 by_repo.setdefault(where.top, []).append(path)

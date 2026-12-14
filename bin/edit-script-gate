@@ -10,7 +10,9 @@ replaces. Only the Python's own code counts, not the rest of the command, and a
 pattern-based edit (re.sub, sed) passes. So does an edit of files that are all
 under /tmp (scratch copies, an agent's scratchpad), when the path can be read
 off the code: a literal, Path() of one, sys.argv[i] from the command line, or a
-shell variable assigned in the same command. install.py registers it in
+shell variable assigned in the same command. Real paths are compared, links
+followed on both sides, so macOS's /private/tmp counts as /tmp, and a link in
+/tmp to a file elsewhere doesn't. install.py registers it in
 ~/.claude/settings.json.
 
     edit-script-gate < hook-input.json    # as Claude Code calls it
@@ -269,7 +271,9 @@ def depth_at(text: str, position: int) -> int:
 
 
 def under_tmp(path: str | None) -> bool:
-    return bool(path) and os.path.normpath(path).startswith("/tmp/")
+    if not path or not os.path.isabs(path):
+        return False
+    return os.path.realpath(path).startswith(os.path.realpath("/tmp") + "/")
 
 
 def is_edit_script(command: str) -> bool:

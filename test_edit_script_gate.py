@@ -129,6 +129,15 @@ def test_an_edit_of_a_file_under_tmp_passes(monkeypatch, capsys, command):
     assert run_hook(monkeypatch, capsys, command) == (0, "")
 
 
+def test_an_edit_through_a_link_to_tmp_passes(monkeypatch, capsys, tmp_path):
+    """As on macOS, where /tmp is a link and Claude Code may name /private/tmp: the
+    real paths are compared. The hook only reads the command, so /tmp is untouched."""
+    link = tmp_path / "tmp"
+    link.symlink_to("/tmp")
+    command = f"python3 - <<'EOF'\n{edit_of(repr(f'{link}/x/labels.py'))}EOF"
+    assert run_hook(monkeypatch, capsys, command) == (0, "")
+
+
 @pytest.mark.parametrize(
     "command",
     [

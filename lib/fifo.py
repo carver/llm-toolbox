@@ -2,9 +2,11 @@
 takes: wt-ship's queue for a main tree's flag, and heavy's for CPU-heavy work.
 
 Each entry and each slot names the process holding it, on its first line:
-`<session> <since> host=<host> pid=<pid> start=<start time>`. One whose process ran
-on this host and has ended is cleared, under a lock in the queue's folder, so two
-waiters never clear the same dead slot and delete the next holder's. Lines after the
+`<session> <since> host=<host> pid=<pid> start=<start time>`, the start as
+lib/procinfo.py tells it: clock ticks since boot on Linux, the epoch second elsewhere
+(macOS). One whose process ran on this host and has ended is cleared, under a lock in
+the queue's folder, so two waiters never clear the same dead slot and delete the next
+holder's. A process that can't be read is never taken for ended. Lines after the
 first are the tool's own (heavy keeps the job's folder and command there). An entry
 whose first line isn't whole is cleared too: what a crash left of it (docs/design.md).
 
@@ -28,6 +30,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import procinfo
+
 # An entry is named for when its waiter joined, so names sort in queue order. Other
 # names (the lock, an entry still being written) aren't entries.
 ENTRY = re.compile(r"\d{20}-\d+")
@@ -37,35 +41,30 @@ HOLDER = ".lock.holder"  # the lock's holder's record, beside the lock
 FIRST_NAP, LAST_NAP = 0.001, 0.05  # seconds between tries for a held lock
 
 
-def stat_fields(pid):
-    """Process pid's /proc/PID/stat fields from its state on (field 3), None when
-    there is no such process, [] when it can't be read (a /proc that hides other
-    users')."""
+def status(pid):
+    """Process pid's procinfo.Status, None when there is no such process, "" when it
+    can't be read (a /proc that hides other users', a ps that failed)."""
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
-        return None
+        return procinfo.status(int(pid))
     except OSError:
-        return []
-    return stat.rsplit(")", 1)[1].split()
+        return ""
 
 
 def started(pid):
-    """When process pid started (field 22 of /proc/PID/stat); None when there is no
-    such process or it has ended (a zombie its parent hasn't reaped), "" when it
-    can't be read (a /proc that hides other users')."""
-    fields = stat_fields(pid)
-    if fields is None:
-        return None
-    if not fields:
-        return ""
-    return None if fields[0] == "Z" else fields[19]
+    """When process pid started (procinfo's Status.start, one word); None when there
+    is no such process or it has ended (a zombie its parent hasn't reaped), "" when
+    it can't be read."""
+    now = status(pid)
+    if not now:
+        return now
+    return None if now.state == procinfo.ZOMBIE else now.start
 
 
 def stopped(pid):
-    """Whether process pid is stopped (state T), as SIGSTOP or Ctrl-Z leaves it."""
-    fields = stat_fields(pid)
-    return bool(fields) and fields[0] == "T"
+    """Whether process pid is stopped, as SIGSTOP or Ctrl-Z leaves it; False when it
+    can't be read."""
+    now = status(pid)
+    return bool(now) and now.state == procinfo.STOPPED
 
 
 class Holder(NamedTuple):
@@ -111,7 +110,9 @@ class Holder(NamedTuple):
     def gone(self):
         """Whether its process has certainly ended: it ran on this host, and its PID
         is free or names a process that started at another time. A holder without
-        those fields, or from another host, may be alive."""
+        those fields, or from another host, or whose process can't be read, may be
+        alive. Where the start is told to the second (macOS), a holder that ended and
+        whose pid a new process took within that second reads as alive."""
         if None in (self.host, self.pid, self.start) or not self.pid.isdigit():
             return False
         if self.host != socket.gethostname():

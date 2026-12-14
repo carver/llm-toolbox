@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "lib"))
 import fifo
+import procinfo
 
 # Take the lock in each folder argv[1] names (os.pathsep between them), one inside the
 # other, as argv[2], log it in argv[3], and hold them until the file <name>.release
@@ -286,6 +287,91 @@ def test_heavy_names_a_stopped_holder_of_its_queues_lock_and_runs_after_it(
     assert status == 0, err.read_text()
     assert len(said) == 1 and said[0].startswith("heavy: "), said
     assert lines(log) == ["holder got", "holder releasing", "heavy ran"]
+
+
+@pytest.fixture
+def sleeper():
+    """A live process, a child of the test's, killed when the test ends."""
+    proc = subprocess.Popen(["sleep", "60"])
+    yield proc
+    proc.kill()
+    proc.wait()
+
+
+def holder_of(pid, start):
+    """A holder on this host naming process pid with start."""
+    return fifo.Holder(
+        "s-other", "2026-12-13T00:00:00+00:00", socket.gethostname(), str(pid), start
+    )
+
+
+def test_a_running_process_has_a_one_word_start_and_its_holder_stays(sleeper):
+    start = fifo.started(sleeper.pid)
+
+    assert start and start.split() == [start], start
+    assert not fifo.stopped(sleeper.pid)
+    assert not holder_of(sleeper.pid, start).gone()
+
+
+def test_a_stopped_process_reads_stopped_and_its_holder_stays(sleeper):
+    start = fifo.started(sleeper.pid)
+    os.kill(sleeper.pid, signal.SIGSTOP)  # SIGSTOP: the stopped state is what's tested
+    wait_until(lambda: fifo.stopped(sleeper.pid), "the process to stop")
+
+    assert fifo.started(sleeper.pid) == start
+    assert not holder_of(sleeper.pid, start).gone()
+
+
+def test_an_ended_process_has_no_start_and_its_holder_is_gone_reaped_or_not(sleeper):
+    holder = holder_of(sleeper.pid, fifo.started(sleeper.pid))
+    sleeper.kill()
+    # Not reaped yet: a zombie, which has ended though its pid is still taken.
+    wait_until(lambda: fifo.started(sleeper.pid) is None, "the process to end")
+    assert holder.gone()
+    assert not fifo.stopped(sleeper.pid)
+    sleeper.wait()
+
+    assert fifo.started(sleeper.pid) is None
+    assert holder.gone()
+    assert not fifo.stopped(sleeper.pid)
+
+
+def test_a_holder_whose_pid_names_a_process_started_at_another_time_is_gone(sleeper):
+    """As when the holder ended and a new process took its pid."""
+    earlier = str(int(fifo.started(sleeper.pid)) - 1)
+
+    assert holder_of(sleeper.pid, earlier).gone()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [procinfo.Unknown("ps failed"), PermissionError(1, "hidden")],
+    ids=["unknown", "hidden"],
+)
+def test_a_holder_whose_process_cant_be_read_is_never_gone(
+    sleeper, monkeypatch, failure
+):
+    """Fail closed: a live holder called gone lets two jobs into one lane, or two
+    landings into one main tree. Its start differs, so a read would call it gone."""
+    earlier = str(int(fifo.started(sleeper.pid)) - 1)
+
+    def unreadable(pid):
+        raise failure
+
+    monkeypatch.setattr(procinfo, "status", unreadable)
+
+    assert fifo.started(sleeper.pid) == ""
+    assert not holder_of(sleeper.pid, earlier).gone()
+    assert not fifo.stopped(sleeper.pid)
+
+
+def test_a_holder_line_reads_back_as_the_same_live_holder():
+    mine = fifo.Holder.mine()
+    parsed = fifo.Holder.parse(mine.line())
+
+    assert parsed == mine
+    assert parsed.start == fifo.started(os.getpid())
+    assert not parsed.gone()
 
 
 def test_a_front_entry_goes_ahead_of_ordinary_ones_after_earlier_front_ones(tmp_path):

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
 
@@ -85,8 +87,31 @@ def test_a_start_stays_the_same_and_the_age_grows_from_the_start(child) -> None:
     )
     later = procinfo.status(child.pid)
     assert later.start == first.start and later.start
+    assert later.start.split() == [later.start], "one word, as fifo's holder line needs"
     # macOS's ps tells the age in whole seconds.
     assert later.age <= time.monotonic() - started + 1.5
+
+
+@macos_only("Linux's start is clock ticks since boot")
+def test_a_start_is_the_epoch_second_it_started_whatever_the_callers_time_zone(
+    monkeypatch,
+) -> None:
+    """ps prints lstart in its own time zone, the caller's: a start read under one
+    zone must equal one read under another, or one session would take another's
+    live holder for one that has ended."""
+    before = time.time()
+    process = subprocess.Popen(["sleep", "30"])
+    after = time.time()
+    try:
+        monkeypatch.setenv("TZ", "Asia/Kolkata")
+        east = procinfo.status(process.pid).start
+        monkeypatch.setenv("TZ", "America/New_York")
+        west = procinfo.status(process.pid).start
+    finally:
+        process.kill()
+        process.wait()
+    assert east == west
+    assert int(before) - 1 <= int(east) <= after + 1
 
 
 def test_status_of_no_such_process_is_none(child) -> None:
@@ -249,19 +274,19 @@ def test_a_long_command_line_is_read_whole() -> None:
 
 
 def test_a_status_reads_state_start_and_age() -> None:
-    """The first two as the runner printed them; the third, with days, constructed."""
+    """The first two as the runner printed them; the third, with days, constructed.
+    The start is lstart, which ps prints in UTC here, as epoch seconds: one word."""
     zombie = procinfo.parse_status(
         " 1924  1008 Z<   00:01 Sun Dec 13 23:34:18 2026    \n"
     )
-    assert zombie == procinfo.Status(
-        1924, 1008, procinfo.ZOMBIE, "Sun Dec 13 23:34:18 2026", 1.0
-    )
+    assert zombie == procinfo.Status(1924, 1008, procinfo.ZOMBIE, "1797204858", 1.0)
     stopped = procinfo.parse_status(
         " 1789  1001 T<   00:01 Sun Dec 13 23:35:38 2026    \n"
     )
     assert stopped.state == procinfo.STOPPED
-    old = procinfo.parse_status(" 1 1 Ss 1-02:03:04 Sun Dec 13 22:18:45 2026")
+    old = procinfo.parse_status(" 1 1 Ss 1-02:03:04 Sun Dec  6 22:18:45 2026")
     assert old.age == 86400 + 2 * 3600 + 3 * 60 + 4
+    assert old.start == "1796595525"  # 2026-12-06 22:18:45 UTC
 
 
 @pytest.mark.parametrize(
@@ -293,6 +318,8 @@ def test_an_arguments_line_that_doesnt_parse_is_unknown() -> None:
         " 1789  10x1 T<   00:01 Sun Dec 13 23:35:38 2026\n",
         " 1789  1001 T<   00:0: Sun Dec 13 23:35:38 2026\n",
         " 1789  1001 T<\n",
+        " 1789  1001 T<   00:01 Sun Dex 13 23:35:38 2026\n",
+        " 1789  1001 T<   00:01 Sun Dec 13 2x:35:38 2026\n",
     ],
 )
 def test_a_status_that_doesnt_parse_is_unknown(text: str) -> None:

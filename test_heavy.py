@@ -943,6 +943,21 @@ def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
     assert said == (0 if pins else 1), shown.stdout
 
 
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_status_reads_a_lanes_share_as_the_machines(
+    box, unpinnable, system
+):
+    _, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+
+    shown = heavy(env, "status", script=script)
+
+    assert shown.returncode == 0, shown.stderr
+    lane_line = shown.stdout.splitlines()[0]
+    assert lane_line.endswith("the machine 0% busy" if not pinned else ": 0% busy")
+
+
 def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
     _, _, env = box
 
@@ -2569,6 +2584,49 @@ def test_the_warning_waits_for_the_threshold(outside):
     done = outside(4200, "--alone", HEAVY_ALONE_OUTSIDE="1e9")
     assert "other work used 42.0 CPU-seconds" in done.stderr
     assert "may be off" not in done.stderr
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_an_alone_jobs_outside_work_is_the_machines(
+    outside, unpinnable, system
+):
+    """A long job's quarter leaves out the first core, where the outside work ran:
+    a pinned job's cores saw none of it, but an unpinned job runs on any core, so
+    all of it counts."""
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    split = heavyqueue.split(sorted(cores.allowed())) is not None
+
+    done = outside(4200, "--long", "--alone", script=script)
+
+    assert done.returncode == 0, done.stderr
+    _, _, other, *_ = outside.report.read_text().split()
+    assert float(other) == (0.0 if pinned and split else 42.0), done.stderr
+
+
+def test_where_jobs_arent_pinned_a_lanes_busy_share_is_the_machines(monkeypatch):
+    """Two snapshots a poll apart in which only the first core was busy: a lane
+    without it reads quiet where jobs are pinned, and as busy as the machine where
+    they aren't."""
+    cpus = sorted(cores.allowed())
+    before = "".join(f"cpu{cpu} 0 0 0 0\n" for cpu in cpus)
+    # 100 ticks a core: the first all busy, the rest idle.
+    after = "".join(
+        f"cpu{cpu} 100 0 0 0\n" if cpu == cpus[0] else f"cpu{cpu} 0 0 0 100\n"
+        for cpu in cpus
+    )
+    snapshots = iter([before, after] * 2)
+    monkeypatch.setattr(cores, "snapshot", lambda _path=None: next(snapshots))
+    monkeypatch.setenv("HEAVY_POLL", "0")
+    monkeypatch.delenv("HEAVY_BUSY")
+    others = cpus[1:] or cpus
+
+    pinned = heavyqueue.busy_now(others)
+    monkeypatch.setattr(cores, "pinnable", lambda: False)
+    unpinned = heavyqueue.busy_now(others)
+
+    assert pinned == pytest.approx(1.0 if others == cpus else 0.0)
+    assert unpinned == pytest.approx(1 / len(cpus))
 
 
 def test_a_job_not_run_alone_says_nothing_of_outside_work(outside):

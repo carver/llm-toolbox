@@ -33,6 +33,8 @@ to a free lane, nobody waiting, starts at the first quiet sample. CMD then runs 
 foreground, pinned to those cores (CARGO_BUILD_JOBS set to match; macOS can't pin, so
 there CARGO_BUILD_JOBS alone keeps a build to their count, as `heavy status` says), with
 this call's environment, folder, terminal and output, and heavy exits with its status.
+Where jobs aren't pinned, as on macOS, a job runs on any core, so every share and busy
+time heavy reads for a lane's cores is the whole machine's instead.
 Commit checks join the queue on their own, through agent-commit-gate. wt-ship takes one
 job for a landing's check when it needs the queue, and while it holds a main tree's
 claim, the job joins at the queue's front, ahead of every waiter that didn't (first come
@@ -81,17 +83,17 @@ shares, and no job shares beside it: time things with it.
 
 Work outside the queue can still share an --alone job's cores once it has started, so
 when one ends, pass or fail, heavy says on stderr how many CPU-seconds other work used
-on its cores while it ran, and how many cores that is on average: their busy time in
-/proc/stat less the job's own (CMD and what it waited for; a process CMD left running
-counts as other work) and less what sccache's server used meanwhile, which the line
-names: the server runs a cargo job's compiles but isn't its child, and since every
-session shares it, another session's compiles then count as the job's. Past
-HEAVY_ALONE_OUTSIDE cores the line warns that the timing may be off. It names the
-host's steal on those cores meanwhile, when there was any, and the machine's speed at
-the job's start and end (below), once heavy knows its usual speed; at under 0.8x at
-both, it says the timing isn't one to trust. A measure that can't be taken is a note,
-and CMD's status stands. HEAVY_ALONE_REPORT names a file that gets the numbers as one
-line, `seconds own_cpu_seconds other_cpu_seconds start_speed end_speed` (each speed
+on its cores while it ran, and how many cores that is on average: their busy time (the
+machine's, where jobs aren't pinned) less the job's own (CMD and what it waited for; a
+process CMD left running counts as other work) and less what sccache's server used
+meanwhile, which the line names: the server runs a cargo job's compiles but isn't its
+child, and since every session shares it, another session's compiles then count as the
+job's. Past HEAVY_ALONE_OUTSIDE cores the line warns that the timing may be off. It
+names the host's steal on those cores meanwhile, when there was any, and the machine's
+speed at the job's start and end (below), once heavy knows its usual speed; at under
+0.8x at both, it says the timing isn't one to trust. A measure that can't be taken is a
+note, and CMD's status stands. HEAVY_ALONE_REPORT names a file that gets the numbers as
+one line, `seconds own_cpu_seconds other_cpu_seconds start_speed end_speed` (each speed
 `-` when unknown), for a tool that times runs.
 
 The host can throttle this VM's CPU, and the sandbox can't see it otherwise: cgroup

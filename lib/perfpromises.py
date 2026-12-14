@@ -393,7 +393,7 @@ def judge_job(job, folder, command, how, signum, tally):
     used = tally.end()
     share = None
     if used.other is not None and used.seconds > 0:
-        share = used.other / (used.seconds * max(1, len(job.cpus)))
+        share = used.other / (used.seconds * max(1, len(tally.watched)))
     ran = Ran(
         folder,
         words,

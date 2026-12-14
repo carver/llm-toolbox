@@ -1,7 +1,9 @@
 """heavy's queue, shared by bin/heavy and agent-commit-gate: two lanes on this VM, each
 running one CPU-heavy job at a time at full priority (its holder), first come first
 served, once the cores the job would use are quiet; and beside it, when there's room,
-one more at nice 10 (its sharer).
+one more at nice 10 (its sharer). Where jobs can't be pinned (cores.pinnable), a job
+runs on any core, so how busy a lane's cores are is read as the whole machine's
+(watched_cores).
 
 A long job (`--long`) gets the last quarter of the cores; while one runs or waits, a
 normal job gets the rest, and otherwise all of them. With fewer than 4 cores there is
@@ -36,13 +38,14 @@ share cores.
 
 It reads HEAVY_DIR, HEAVY_SHARED_DIR (the tests' stand-in for /tmp/heavy, the shared
 queue), HEAVY_QUIET_SECONDS, HEAVY_POLL (seconds per sample), HEAVY_SHARE_SECONDS,
-HEAVY_STALL_SECONDS (before the PR hint), HEAVY_GRACE (stop_group's wait between
-SIGTERM and SIGKILL, and for a group that answers EPERM to end), HEAVY_QUICK_SECONDS, HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
-stand-in for measuring), HEAVY_MEMINFO, HEAVY_VMSTAT, HEAVY_STAT and
-HEAVY_SCCACHE_CPU (the tests' stand-ins for /proc/meminfo, /proc/vmstat, /proc/stat
-and sccache's CPU time), as bin/heavy's
--h describes them; HEAVY_SLOT, which a job's environment carries so a heavy inside it
-runs at once; and RUSTC_WRAPPER, to start sccache's server before pinning.
+HEAVY_STALL_SECONDS (before the PR hint), HEAVY_GRACE (stop_group's wait between SIGTERM
+and SIGKILL, and for a group that answers EPERM to end), HEAVY_QUICK_SECONDS,
+HEAVY_QUICK_BUSY, HEAVY_ALONE_OUTSIDE, HEAVY_ALONE_REPORT, HEAVY_BUSY (the tests'
+stand-in for measuring), HEAVY_MEMINFO, HEAVY_VMSTAT, HEAVY_STAT and HEAVY_SCCACHE_CPU
+(the tests' stand-ins for /proc/meminfo, /proc/vmstat, /proc/stat and sccache's CPU
+time), as bin/heavy's -h describes them; HEAVY_SLOT, which a job's environment carries
+so a heavy inside it runs at once; and RUSTC_WRAPPER, to start sccache's server before
+pinning.
 
 Every job that takes a slot or runs outside the queue goes on lib/heavyjobs.py's
 record, with its own CPU time and that of other work on its cores (Tally), is
@@ -222,26 +225,34 @@ def split(cpus):
     return cpus[:-quarter], cpus[-quarter:]
 
 
+def watched_cores(cpus):
+    """The cores whose busy time answers for a job on cpus: cpus where jobs are pinned
+    to their cores, else every core, since an unpinned job runs on any. A lane's job
+    is still told it has len(cpus) cores."""
+    return cpus if cores.pinnable() else sorted(cores.allowed())
+
+
 def busy_now(cpus):
-    """How busy cpus are over the next HEAVY_POLL seconds (or, in tests, the share
-    the HEAVY_BUSY file names)."""
+    """How busy cpus (as watched_cores reads them) are over the next HEAVY_POLL seconds
+    (or, in tests, the share the HEAVY_BUSY file names)."""
     poll = knob("HEAVY_POLL", 1)
     fake = os.environ.get("HEAVY_BUSY")
     if fake:
         time.sleep(poll)
         return float(Path(fake).read_text())
     window = cores.sample(None, poll)  # which machinespeed may reuse
-    return cores.busy(window.before, window.after, cpus)
+    return cores.busy(window.before, window.after, watched_cores(cpus))
 
 
 ALONE_OUTSIDE = 0.5  # cores of outside work, on average, past which a timing may be off
 
 
 def busy_seconds(cpus):
-    """(busy, steal): the seconds cpus have spent busy since boot, and the host's
-    steal among them, from the system's counters (lib/cores.py's snapshot) or the
-    HEAVY_STAT file, the tests' stand-in."""
+    """(busy, steal): the seconds cpus (as watched_cores reads them) have spent busy
+    since boot, and the host's steal among them, from the system's counters
+    (lib/cores.py's snapshot) or the HEAVY_STAT file, the tests' stand-in."""
     text = cores.snapshot(os.environ.get("HEAVY_STAT") or None)
+    cpus = watched_cores(cpus)
     found = [ticks for cpu, ticks in cores.counters(text).items() if cpu in cpus]
     tick = os.sysconf("SC_CLK_TCK")
     return sum(t.busy for t in found) / tick, sum(t.steal for t in found) / tick
@@ -282,7 +293,8 @@ class Use(NamedTuple):
 class Tally:
     """A job's measure, from when it starts to when it ends: its own CPU time (CMD
     and what it waited for, so a process CMD left running counts as other work), and
-    the busy time of its cores less that and the sccache server's, which runs a cargo
+    the busy time of its cores (watched, every core where jobs aren't pinned) less that
+    and the sccache server's, which runs a cargo
     job's compiles but isn't its child. The server is the VM's, so another session's
     compiles then count as the job's own. A busy time that can't be read leaves
     `error` set and the Use's other, compiles and steal None. The machine's speed is
@@ -293,6 +305,7 @@ class Tally:
 
     def __init__(self, cpus, alone=False):
         self.cpus, self.alone, self.error, self.used = cpus, alone, None, None
+        self.watched = watched_cores(cpus)  # whose busy time is measured
         self.steal_share = None
         self.speed_at_start = (
             machinespeed.measure(cpus, stoppable=True) if alone else None
@@ -321,7 +334,7 @@ class Tally:
                 except (OSError, ValueError, IndexError) as error:
                     self.error, compiles = error, None
             if steal is not None and seconds > 0:
-                self.steal_share = steal / (seconds * max(1, len(self.cpus)))
+                self.steal_share = steal / (seconds * max(1, len(self.watched)))
             if self.alone:
                 speed = machinespeed.measure(self.cpus, self.steal_share)
             else:
@@ -889,9 +902,10 @@ class Lull:
         if fields(slot_text(self.lane) or "").get("alone"):
             return "the lane's holder runs --alone, so nothing runs beside it"
         if mean >= self.limit:
+            watched = span(watched_cores(self.measured))
             return (
-                f"cores {span(self.measured)} averaged {mean:.0%} busy over"
-                f" {self.window:g} s, not under {self.limit:.0%}"
+                f"cores {watched} averaged {mean:.0%} busy over {self.window:g} s,"
+                f" not under {self.limit:.0%}"
             )
         short = memory_short()
         return short and f"too little free memory to run outside the queue {short}"
@@ -1117,7 +1131,8 @@ class Waiter:
             self.say(
                 "lane",
                 "quiet",
-                f"heavy: waiting for quiet cores: {span(measured)} are {share:.0%} busy,"
+                f"heavy: waiting for quiet cores: {span(watched_cores(measured))} are"
+                f" {share:.0%} busy,"
                 f" and need to stay under {QUIET_SHARE:.0%} for {quiet_for:g} s.",
             )
             if not hinted and time.monotonic() - head_since >= stall_after:
@@ -1219,8 +1234,10 @@ def status():
             )
             continue
         lane_cpus = lane_cores(lane, cpus)
+        whose = "" if cores.pinnable() else "the machine "
         lines.append(
-            f"{lane} lane, cores {span(lane_cpus)}: {busy_now(lane_cpus):.0%} busy"
+            f"{lane} lane, cores {span(lane_cpus)}: {whose}{busy_now(lane_cpus):.0%}"
+            " busy"
         )
         held = slot_text(lane)
         if held is not None:

@@ -2899,8 +2899,9 @@ def test_a_record_says_when_the_job_joined_started_and_ended(box, background):
 
 
 # A waiter's ps calls a second, behind a live holder, at heavy's own poll: each `ps -p`
-# costs about 4 ms of CPU on GitHub's macOS runner, so 5 a second is 2% of a core.
-PS_PER_SECOND = 5
+# costs about 4 ms of CPU on GitHub's macOS runner. It made 0.8 to 1.0 a second there,
+# one for the holder each poll, and 3 before it read its own start just once.
+PS_PER_SECOND = 2
 
 
 @macos_only("a status there is a ps, which the test counts")

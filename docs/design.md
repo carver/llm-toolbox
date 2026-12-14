@@ -322,10 +322,10 @@ time, now go through `lib/procinfo.py`.
   waiter behind a live holder, at its one-second poll, ran 3.0 to 3.1 a second: half
   for the holder, half for its own start, which each take of the queue's lock
   records, inside the lock. A process's own start can't change, so it is read once
-  (`own_start`), which leaves one and a half a second, about 0.6% of a core.
-  procmatch's wait (getpgid on most polls, a full status once a second) wasn't
-  needed: the brief's line for it was a tenth of a core. A macOS test counts the
-  `ps` calls through a logged `ps` on PATH and fails past 5 a second.
+  (`own_start`), which left 0.8 to 1.0 a second, the holder's, about 0.4% of a
+  core. procmatch's wait (getpgid on most polls, a full status once a second)
+  wasn't needed: the brief's line for it was a tenth of a core. A macOS test
+  counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
 - The boot time heavy's record compares jobs with is `sysctl -n kern.boottime`
   without /proc: on the runner `{ sec = 1797216426, usec = 0 } Mon Dec 14 02:47:06
   2026`. `HEAVY_STAT` still stands in where a test sets it. A job's parents come

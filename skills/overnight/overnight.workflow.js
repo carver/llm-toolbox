@@ -166,11 +166,12 @@ Deadline: run \`date +%s\` as your first command and keep the number; run it aga
 // PID files are the trail, and a PID counts only while its command line still names
 // that program (an interpreter's script, as `uv run --script` or python3 runs it,
 // included), since the kernel reuses PIDs. ps, not /proc/PID/cmdline, which macOS
-// lacks; an argument with a space splits into words, which can only add a match.
+// lacks; -ww, since ps cuts the line at $COLUMNS when that is set, and an argument
+// with a space splits into words, which can only add a match.
 function settleJobs(issues) {
   const files = issues.map((i) => `${jobs(i)}/*.pid`).join(' ')
   return `First, settle the jobs the lost agent left. List them:
-\`for f in ${files}; do [ -e "$f" ] || continue; pid=$(sed -n 1p "$f"); prog=$(sed -n 2p "$f"); if ps -p "$pid" -o args= 2>/dev/null | tr ' ' '\\n' | sed 's#.*/##' | grep -xF -- "$prog" > /dev/null; then echo "live $pid $prog $f"; else echo "gone $pid $f"; fi; done\`
+\`for f in ${files}; do [ -e "$f" ] || continue; pid=$(sed -n 1p "$f"); prog=$(sed -n 2p "$f"); if ps -ww -p "$pid" -o args= 2>/dev/null | tr ' ' '\\n' | sed 's#.*/##' | grep -xF -- "$prog" > /dev/null; then echo "live $pid $prog $f"; else echo "gone $pid $f"; fi; done\`
 A \`gone\` job has ended, or its PID now belongs to another process: leave it alone. Wait for a live \`wt-ship\` with \`waitone --pid PID -t 170\`, again after each exit 4, and read its log (the .pid file's name with .log) for what it did; \`kill PID\` every other live one. Only then check what was already done.`
 }
 

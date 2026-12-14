@@ -444,7 +444,7 @@ test_wt_ship.py::test_the_default_check_is_the_repos_agent_pre_commit
 test_wt_ship.py::test_the_recheck_gets_the_main_tip_it_rebased_onto_as_check_base
 test_wt_ship.py::test_the_tips_check_gets_the_branchs_tip_as_check_base
 
-## small fix, lib/thirdparty.py: macOS's patch reads a patch differently from GNU patch
+## small fix, lib/thirdparty.py: macOS's patch can't reverse a deletion, in any header form tried
 test_thirdparty.py::test_patch_round_trip_edits_adds_and_deletes_files
 test_thirdparty.py::test_reverse_copy_recovers_the_original
 

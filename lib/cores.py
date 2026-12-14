@@ -5,12 +5,13 @@ same moment can reuse them (recent) rather than wait another sample's length. Wh
 cores this process may use (allowed), and pinning it to some of them where the system
 can (pin): Linux has CPU affinity, macOS none."""
 
-import ctypes
 import os
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NamedTuple
+
+import mach
 
 STAT = Path("/proc/stat")
 HAS_STAT = STAT.exists()  # else the counters come from Mach
@@ -110,53 +111,6 @@ class Carried:
         )
 
 
-PROCESSOR_CPU_LOAD_INFO = 2  # mach/processor_info.h
-CPU_STATES = 4  # user, system, idle, nice: CPU_STATE_USER 0 to CPU_STATE_NICE 3
-
-
-def mach_read():
-    """A function that reads each core's (user, system, idle, nice) ticks from Mach's
-    host_processor_info, freeing the array the kernel hands back (vm_deallocate), since
-    heavy reads them at every poll while it waits. OSError when the call fails."""
-    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-    port = ctypes.c_uint  # mach_port_t, natural_t, mach_msg_type_number_t
-    lib.mach_host_self.restype, lib.mach_host_self.argtypes = port, []
-    lib.host_processor_info.restype = ctypes.c_int  # kern_return_t
-    lib.host_processor_info.argtypes = [
-        port,
-        ctypes.c_int,  # processor_flavor_t
-        ctypes.POINTER(port),  # the cores
-        ctypes.POINTER(ctypes.POINTER(port)),  # processor_info_array_t
-        ctypes.POINTER(port),  # its length in words
-    ]
-    lib.vm_deallocate.restype = ctypes.c_int
-    lib.vm_deallocate.argtypes = [port, ctypes.c_size_t, ctypes.c_size_t]
-    host = lib.mach_host_self()
-    task = port.in_dll(lib, "mach_task_self_").value
-
-    def read():
-        count, info, words = port(), ctypes.POINTER(port)(), port()
-        status = lib.host_processor_info(
-            host,
-            PROCESSOR_CPU_LOAD_INFO,
-            ctypes.byref(count),
-            ctypes.byref(info),
-            ctypes.byref(words),
-        )
-        if status != 0:
-            raise OSError(f"host_processor_info failed (kern_return_t {status})")
-        try:
-            return [
-                tuple(info[CPU_STATES * core + state] for state in range(CPU_STATES))
-                for core in range(count.value)
-            ]
-        finally:
-            address = ctypes.cast(info, ctypes.c_void_p).value
-            lib.vm_deallocate(task, address, words.value * ctypes.sizeof(port))
-
-    return read
-
-
 _mach = None
 
 
@@ -164,7 +118,7 @@ def mach_ticks():
     """This process's Carried Mach ticks, set up at the first read."""
     global _mach
     if _mach is None:
-        _mach = Carried(mach_read())
+        _mach = Carried(mach.cpu_ticks)
     return _mach
 
 

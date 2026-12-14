@@ -2,9 +2,11 @@
 takes: wt-ship's queue for a main tree's flag, and heavy's for CPU-heavy work.
 
 Each entry and each slot names the process holding it, on its first line:
-`<session> <since> host=<host> pid=<pid> start=<start time>`. One whose process ran
-on this host and has ended is cleared, under a lock in the queue's folder, so two
-waiters never clear the same dead slot and delete the next holder's. Lines after the
+`<session> <since> host=<host> pid=<pid> start=<start time>`, the start as
+lib/procinfo.py tells it: clock ticks since boot on Linux, the epoch second elsewhere
+(macOS). One whose process ran on this host and has ended is cleared, under a lock in
+the queue's folder, so two waiters never clear the same dead slot and delete the next
+holder's. A process that can't be read is never taken for ended. Lines after the
 first are the tool's own (heavy keeps the job's folder and command there). An entry
 whose first line isn't whole is cleared too: what a crash left of it (docs/design.md).
 
@@ -28,6 +30,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import procinfo
+
 # An entry is named for when its waiter joined, so names sort in queue order. Other
 # names (the lock, an entry still being written) aren't entries.
 ENTRY = re.compile(r"\d{20}-\d+")
@@ -37,35 +41,66 @@ HOLDER = ".lock.holder"  # the lock's holder's record, beside the lock
 FIRST_NAP, LAST_NAP = 0.001, 0.05  # seconds between tries for a held lock
 
 
-def stat_fields(pid):
-    """Process pid's /proc/PID/stat fields from its state on (field 3), None when
-    there is no such process, [] when it can't be read (a /proc that hides other
-    users')."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+def known_status(pid):
+    """What fifo knows of process pid: its procinfo.Status, None when there is no such
+    process, "" when it can't be read (a /proc that hides other users', a ps that
+    failed), where procinfo.status raises. A pid not written as plain decimal digits
+    (`abc`, `012`, other scripts' digits) names no process, as when fifo read
+    /proc/PID/stat, which has no such folder."""
+    text = str(pid)
+    if not (text.isascii() and text.isdigit()) or text != str(int(text)):
         return None
+    try:
+        return procinfo.status(int(text))
     except OSError:
-        return []
-    return stat.rsplit(")", 1)[1].split()
+        return ""
 
 
 def started(pid):
-    """When process pid started (field 22 of /proc/PID/stat); None when there is no
-    such process or it has ended (a zombie its parent hasn't reaped), "" when it
-    can't be read (a /proc that hides other users')."""
-    fields = stat_fields(pid)
-    if fields is None:
-        return None
-    if not fields:
-        return ""
-    return None if fields[0] == "Z" else fields[19]
+    """When process pid started (procinfo's Status.start, one word); None when there
+    is no such process or it has ended (a zombie its parent hasn't reaped), "" when
+    it can't be read."""
+    now = known_status(pid)
+    if not now:
+        return now
+    return None if now.state == procinfo.ZOMBIE else now.start
 
 
 def stopped(pid):
-    """Whether process pid is stopped (state T), as SIGSTOP or Ctrl-Z leaves it."""
-    fields = stat_fields(pid)
-    return bool(fields) and fields[0] == "T"
+    """Whether process pid is stopped, as SIGSTOP or Ctrl-Z leaves it; False when it
+    can't be read."""
+    now = known_status(pid)
+    return bool(now) and now.state == procinfo.STOPPED
+
+
+# (pid, start) of this process, once own_start has read it. One pair, not a pid ->
+# start map, and cleared in a forked child: a child, or its child, may get the pid
+# of an ancestor that has since ended, and must not take that one's start for its own.
+OWN_START = (None, None)
+
+
+def forget_own_start():
+    global OWN_START
+    OWN_START = (None, None)
+
+
+os.register_at_fork(after_in_child=forget_own_start)
+
+
+def own_start():
+    """started() of this process, read once: a start can't change, and each take of
+    the lock records its taker, which on macOS would cost a ps inside the lock. A
+    failed read is tried once more, then raises procinfo.Unknown: a holder line with
+    no start would read as gone to every other process. On Linux the read is of the
+    process's own /proc/PID/stat, which doesn't fail."""
+    global OWN_START
+    pid = str(os.getpid())
+    if OWN_START[0] != pid:
+        start = started(pid) or started(pid)
+        if not start:
+            raise procinfo.Unknown(f"can't read the start time of its own PID {pid}")
+        OWN_START = (pid, start)
+    return OWN_START[1]
 
 
 class Holder(NamedTuple):
@@ -81,7 +116,7 @@ class Holder(NamedTuple):
     @classmethod
     def now(cls, session):
         pid = str(os.getpid())
-        return cls(session, stamp(), socket.gethostname(), pid, started(pid))
+        return cls(session, stamp(), socket.gethostname(), pid, own_start())
 
     @classmethod
     def mine(cls):
@@ -111,7 +146,9 @@ class Holder(NamedTuple):
     def gone(self):
         """Whether its process has certainly ended: it ran on this host, and its PID
         is free or names a process that started at another time. A holder without
-        those fields, or from another host, may be alive."""
+        those fields, or from another host, or whose process can't be read, may be
+        alive. Where the start is told to the second (macOS), a holder that ended and
+        whose pid a new process took within that second reads as alive."""
         if None in (self.host, self.pid, self.start) or not self.pid.isdigit():
             return False
         if self.host != socket.gethostname():
@@ -299,11 +336,16 @@ def ahead(folder, entry):
 def slot_text(slot, folder, stale=Holder.gone):
     """The text of the slot at path slot, or None when it's free. A slot whose holder
     is stale (by default, its process has ended) is cleared first, under the queue's
-    lock."""
+    lock, and only while it still holds the text judged: the check can take a while
+    (a ps on macOS), and its holder may let go meanwhile, and another take it, since
+    taking and letting go don't wait for this lock."""
     with locked(folder):
         text = read(slot)
         if text is not None and stale(Holder.parse(text)):
-            slot.unlink()
+            now = read(slot)
+            if now != text:
+                return now
+            slot.unlink(missing_ok=True)
             return None
     return text
 

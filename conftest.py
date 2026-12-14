@@ -14,6 +14,8 @@ On macOS the tests macos-known-failures.txt lists are expected to fail (see
 `macos_only` everywhere but macOS. `ps_without_the_callers_parent` and `failing_lsof`
 put a broken `ps` or `lsof` first on PATH, for the tests of how the process tools
 fail where those are their only source, and `ps_calls` one that logs its calls.
+`unreadable_processes` gives a tool run in a test a lib/procinfo.py whose status()
+always fails, as a broken ps would make it.
 
 The commit hook runs the suite in a copy of the index outside any git checkout, so a test
 that needs a repository makes its own rather than reading this one's."""
@@ -149,6 +151,24 @@ def failing_lsof(tmp_path, monkeypatch):
         "lsof",
         "#!/bin/sh\nprintf 'p1\\nfcwd\\nn/\\n'\necho 'lsof: cut short' >&2\nexit 1\n",
     )
+
+
+@pytest.fixture
+def unreadable_processes(tmp_path):
+    """Variables that make a Python tool the test runs find procinfo.status() always
+    failing, as on macOS when ps does: a sitecustomize.py, which Python imports at
+    startup from PYTHONPATH, replaces it before the tool's own code runs."""
+    folder = tmp_path / "unreadable-processes"
+    folder.mkdir()
+    (folder / "sitecustomize.py").write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parent / 'lib')!r})\n"
+        "import procinfo\n\n\n"
+        "def status(pid):\n"
+        "    raise procinfo.Unknown('ps exited 0: no output and no reason given')\n\n\n"
+        "procinfo.status = status\n"
+    )
+    return {"PYTHONPATH": str(folder)}
 
 
 KNOWN_FAILURES = Path(__file__).with_name("macos-known-failures.txt")

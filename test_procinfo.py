@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import macos_only, tool_first_on_path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
 
@@ -85,8 +87,31 @@ def test_a_start_stays_the_same_and_the_age_grows_from_the_start(child) -> None:
     )
     later = procinfo.status(child.pid)
     assert later.start == first.start and later.start
+    assert later.start.split() == [later.start], "one word, as fifo's holder line needs"
     # macOS's ps tells the age in whole seconds.
     assert later.age <= time.monotonic() - started + 1.5
+
+
+@macos_only("Linux's start is clock ticks since boot")
+def test_a_start_is_the_epoch_second_it_started_whatever_the_callers_time_zone(
+    monkeypatch,
+) -> None:
+    """ps prints lstart in its own time zone, the caller's: a start read under one
+    zone must equal one read under another, or one session would take another's
+    live holder for one that has ended."""
+    before = time.time()
+    process = subprocess.Popen(["sleep", "30"])
+    after = time.time()
+    try:
+        monkeypatch.setenv("TZ", "Asia/Kolkata")
+        east = procinfo.status(process.pid).start
+        monkeypatch.setenv("TZ", "America/New_York")
+        west = procinfo.status(process.pid).start
+    finally:
+        process.kill()
+        process.wait()
+    assert east == west
+    assert int(before) - 1 <= int(east) <= after + 1
 
 
 def test_status_of_no_such_process_is_none(child) -> None:
@@ -249,19 +274,19 @@ def test_a_long_command_line_is_read_whole() -> None:
 
 
 def test_a_status_reads_state_start_and_age() -> None:
-    """The first two as the runner printed them; the third, with days, constructed."""
+    """The first two as the runner printed them; the third, with days, constructed.
+    The start is lstart, which ps prints in UTC here, as epoch seconds: one word."""
     zombie = procinfo.parse_status(
         " 1924  1008 Z<   00:01 Sun Dec 13 23:34:18 2026    \n"
     )
-    assert zombie == procinfo.Status(
-        1924, 1008, procinfo.ZOMBIE, "Sun Dec 13 23:34:18 2026", 1.0
-    )
+    assert zombie == procinfo.Status(1924, 1008, procinfo.ZOMBIE, "1797204858", 1.0)
     stopped = procinfo.parse_status(
         " 1789  1001 T<   00:01 Sun Dec 13 23:35:38 2026    \n"
     )
     assert stopped.state == procinfo.STOPPED
-    old = procinfo.parse_status(" 1 1 Ss 1-02:03:04 Sun Dec 13 22:18:45 2026")
+    old = procinfo.parse_status(" 1 1 Ss 1-02:03:04 Sun Dec  6 22:18:45 2026")
     assert old.age == 86400 + 2 * 3600 + 3 * 60 + 4
+    assert old.start == "1796595525"  # 2026-12-06 22:18:45 UTC
 
 
 @pytest.mark.parametrize(
@@ -293,6 +318,8 @@ def test_an_arguments_line_that_doesnt_parse_is_unknown() -> None:
         " 1789  10x1 T<   00:01 Sun Dec 13 23:35:38 2026\n",
         " 1789  1001 T<   00:0: Sun Dec 13 23:35:38 2026\n",
         " 1789  1001 T<\n",
+        " 1789  1001 T<   00:01 Sun Dex 13 23:35:38 2026\n",
+        " 1789  1001 T<   00:01 Sun Dec 13 2x:35:38 2026\n",
     ],
 )
 def test_a_status_that_doesnt_parse_is_unknown(text: str) -> None:
@@ -336,6 +363,84 @@ def test_a_strict_walk_of_a_listing_that_lacks_a_link_is_unknown() -> None:
 
 def test_a_status_of_no_such_process_is_none() -> None:
     assert procinfo.parse_status("") is None
+
+
+def test_procs_status_says_gone_only_when_the_stat_read_does(
+    tmp_path, monkeypatch
+) -> None:
+    """A /proc that has the process's stat but fails on the clock read: the process
+    exists, so the failure is an error, never "no such process"."""
+    (tmp_path / "4242").mkdir()
+    (tmp_path / "4242" / "stat").write_text(
+        "4242 (sleep) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 555 0 0\n"
+    )
+    monkeypatch.setattr(procinfo, "PROC", tmp_path)
+
+    with pytest.raises(OSError):
+        procinfo._ProcBackend().status(4242)
+    assert procinfo._ProcBackend().status(4243) is None
+
+
+def fake_ps(tmp_path, monkeypatch, body: str) -> None:
+    """A `ps` first on PATH whose shell script is `body`."""
+    tool_first_on_path(tmp_path / "fake-ps", monkeypatch, "ps", f"#!/bin/sh\n{body}\n")
+
+
+def test_a_ps_that_exits_1_printing_nothing_says_there_is_no_such_process(
+    tmp_path, monkeypatch
+) -> None:
+    """What `ps -p 99998` did on the runner: exit 1, both streams empty."""
+    fake_ps(tmp_path, monkeypatch, "exit 1")
+
+    assert procinfo._PsBackend().status(99998) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "echo 'ps: Failure calling sysctl' >&2; exit 0",
+        "exit 0",
+        "echo 'ps: illegal option' >&2; exit 1",
+        "exit 2",
+    ],
+    ids=["sysctl-failed-exit-0", "silent-exit-0", "message-exit-1", "exit-2"],
+)
+def test_a_ps_that_failed_printing_no_status_is_unknown_not_no_such_process(
+    tmp_path, monkeypatch, body: str
+) -> None:
+    """Apple's ps returns 0 after "Failure calling sysctl" (adv_cmds ps.c), and its
+    errx paths exit 1 with a message: none of these says the process is gone, and a
+    holder read as gone lets a second job into its lane."""
+    fake_ps(tmp_path, monkeypatch, body)
+
+    with pytest.raises(procinfo.Unknown):
+        procinfo._PsBackend().status(os.getpid())
+
+
+def test_a_ps_that_failed_for_a_pid_the_system_has_no_process_for_says_none(
+    tmp_path, monkeypatch, child
+) -> None:
+    """macOS's ps fails for a pid past its PID_MAX (99999): on the runner, the tests'
+    jobs with pid 999999 read as still running once a failed ps was Unknown.
+    getpgid, which the kernel answers, then says there is no such process, so the
+    failure says nothing a caller must fear."""
+    child.kill()
+    child.wait()
+    fake_ps(tmp_path, monkeypatch, "echo 'ps: process id too large' >&2; exit 1")
+
+    assert procinfo._PsBackend().status(child.pid) is None
+    assert procinfo._PsBackend().status(999999999) is None
+
+
+def test_a_ps_that_hangs_is_unknown_once_its_time_is_up(tmp_path, monkeypatch) -> None:
+    """fifo asks inside its lock: a ps that never answers would stall every queue."""
+    fake_ps(tmp_path, monkeypatch, "exec sleep 5")
+    monkeypatch.setattr(procinfo, "PS_SECONDS", 0.2)
+    began = time.monotonic()
+
+    with pytest.raises(procinfo.Unknown):
+        procinfo._PsBackend().status(os.getpid())
+    assert time.monotonic() - began < 3
 
 
 # `lsof -a -u UID -d cwd,txt -Fpfn` as the runner printed it for two processes, with

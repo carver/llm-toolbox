@@ -66,7 +66,7 @@ So every job a heavy runs in a slot or outside the queue writes a JSON line to `
 
 - The start line is written before CMD runs, so a job still running, or one whose heavy was killed, shows (as `running` or `no end recorded`).
 - Overlaps are found when the record is read, from each job's start and end, rather than stored with a job: one still running when another ends is found the same way as one that ended first.
-- (2026-12-04) A job with no end runs to now, unless it is this host's and began before this boot (`btime` in /proc/stat): then it ended by the boot. Another host's job, as the owner's host shares the record, keeps running to now, since this boot says nothing of it; so does one lost since the boot, since nothing records when it died. Three jobs lost in the 2026-11-26 crash were otherwise reported, 8 days later, as overlapping a landing for all of its 11h51m.
+- (2026-12-04) A job with no end runs to now, unless it is this host's and began before this boot (`btime` in /proc/stat; `sysctl kern.boottime` on macOS): then it ended by the boot. Another host's job, as the owner's host shares the record, keeps running to now, since this boot says nothing of it; so does one lost since the boot, since nothing records when it died. Three jobs lost in the 2026-11-26 crash were otherwise reported, 8 days later, as overlapping a landing for all of its 11h51m.
 - Each job's end line holds the CPU-seconds other work used on its cores while it ran, as `--alone`'s report measures it, so load from work outside the queue shows too, not only heavy's jobs.
 - A heavy inside a job adds no record: its work is the job's, and a commit check inside wt-ship's job would list each landing twice.
 - Lines are appended in one write without the queue's lock, and the file is cut to its newest 2000 lines past 2 MiB, by a rename. A line appended during that rename can be lost; taking the lock at each line would add a wait to every job's start and end for a record that only explains.
@@ -292,6 +292,77 @@ check and heavy-bench all failed there.
   `waitid` with `WNOWAIT` whether the leader had exited. A leader still exiting
   isn't a zombie yet, so waitid doesn't see it, and the macOS job's stop tests
   failed on that window.
+
+### On macOS, the queues tell a live holder through ps, to the second (2026-12-13)
+
+`lib/fifo.py` read `/proc/PID/stat` to tell whether an entry's or slot's process was
+alive, stopped, or the one recorded (its start time). macOS has no /proc, so every
+holder on this host read as ended: heavy ran two jobs in a lane at once and wt-ship
+two landings. fifo's `started()` and `stopped()`, and heavyjobs' parents and boot
+time, now go through `lib/procinfo.py`.
+
+- Linux is unchanged: the start is stat's clock ticks, so holder lines written by the
+  old code and the new compare equal while both read the same queue folders. The
+  one difference: a read that fails with ESRCH, the process gone mid-read, is now
+  "no such process", as procinfo has it, where fifo called it unreadable. Two others
+  were found in review and put back: procinfo read `/proc/uptime` in the same `try`
+  as the stat, so its failure read as "no such process" (only the stat read decides
+  now); and fifo turned a holder's `pid=` into a number, so a corrupt line (`abc`,
+  `012`, Arabic-Indic digits) raised or named another process, where the old path
+  `/proc/<pid>/stat` named none: a pid not written as plain decimal digits is no
+  such process again.
+- On macOS the start is lstart, `ps`'s start to the second, five words. The holder
+  line is fields split on spaces, so procinfo gives it as epoch seconds, one word.
+  `ps` prints lstart in the caller's time zone (on the runner the same process read
+  `02:49:19` under `TZ=UTC0`, `08:19:19` under `Asia/Kolkata` and `21:49:19` the day
+  before under `America/New_York`), so procinfo runs `ps` with `TZ=UTC0`: two
+  sessions with different zones read the same start, and no daylight saving hour
+  repeats. A pid a new process takes within the second its holder ended reads as
+  the old holder, which delays the queue until the new process ends but never lets
+  two holders in.
+- Fail closed: a status that can't be read (procinfo's Unknown, a hidden /proc) is
+  `""`, and a holder whose process can't be read is never gone. Calling a live
+  holder gone lets two jobs into one lane or two landings into one main tree;
+  calling a dead one alive only waits. So `ps` says "no such process" only by exiting
+  1 with nothing on either stream, and a failed `ps` only when getpgid says so too
+  (procinfo, below); Apple's ps exits 0 printing nothing after `Failure calling
+  sysctl` (adv_cmds ps.c), which read as gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
+  asks inside its lock, so a hung one would stall every session's queue.
+- A process that can't read its own start writes no holder line: one with an
+  empty start reads as gone to every other process. `own_start` reads again once,
+  then raises Unknown; heavy says so in one line and exits 125, wt-ship in one line
+  and exits 1, and the commit checks (agent-commit-gate, commitcheck) run without
+  the queue, as for any queue error. The lock's holder record, a diagnostic, is
+  skipped. Linux reads its own `/proc/PID/stat`, which doesn't fail.
+- Cost: each look is a `ps -p`, about 6 ms (4 ms of CPU) on the runner. A heavy
+  waiter behind a live holder, at its one-second poll, ran 3.0 to 3.1 a second: half
+  for the holder, half for its own start, which each take of the queue's lock
+  records, inside the lock. A process's own start can't change, so it is read once
+  (`own_start`), which left 0.8 to 1.0 a second, the holder's, about 0.4% of a
+  core. The read is kept as one (pid, start) pair, cleared in a forked child: a
+  pid -> start map inherited across forks would give a grandchild that got an
+  ended ancestor's pid that ancestor's start. A job's start record reuses it too. procmatch's wait (getpgid on most polls, a full status once a second)
+  wasn't needed: the brief's line for it was a tenth of a core. A macOS test
+  counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
+- A slot whose holder reads as ended is cleared only while it still holds the text
+  judged. Taking a slot and letting go of it don't wait for the queue's lock, so a
+  holder could let go while a waiter's check ran, and another take the slot: the
+  waiter's unlink then failed on a missing file (heavy died with a traceback, its
+  job never ran) or deleted the new holder's slot. On Linux the check is a /proc
+  read, microseconds; on macOS a `ps`, and on a loaded runner a test that hands a
+  lane from one job to the next hit it about one run in four.
+- The boot time heavy's record compares jobs with is `sysctl -n kern.boottime`
+  without /proc: on the runner `{ sec = 1797216426, usec = 0 } Mon Dec 14 02:47:06
+  2026`. `HEAVY_STAT` still stands in where a test sets it. A job's parents come
+  from one listing (two `ps` calls, about 50 ms) rather than a `ps` per parent; one
+  that fails leaves them empty, never the job unrecorded.
+- In the tests: macOS's `ps -o pending=` and `-o sigmask=` printed 0 for a process
+  with SIGTSTP blocked and pending, so test_fifo.py's helper sees its own pending
+  stop, from a thread that blocks the stop signals and polls `sigpending()`.
+  `script(1)` gave the terminal test an empty line on macOS, as util-linux's did
+  inside own-pids: it ends the input (`^D`) before the command reads. The test makes
+  its own pseudo-terminal, which holds what was typed until it's read, and now runs
+  inside own-pids too.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 
@@ -2255,6 +2326,14 @@ processes there, and its parsers against text the runner printed.
   once a second. macOS's getpgid fails for a zombie, so there the wait ends at a
   zombie without a `ps`. A state that can't be read (a `ps` that failed) counts as
   running while the pid exists: only "no such process" or a zombie ends a wait.
+- `ps -p` with no such process exits 1 with nothing on either stream (on the
+  runner, `ps -p 99998`), and that is "no such process". Any other exit, an exit 0
+  with nothing on stdout (Apple's ps returns 0 after `Failure calling sysctl`), or
+  a `ps` past `PS_SECONDS` (5 s, about a thousand times a status's 6 ms) is a
+  failure, which raises Unknown unless getpgid, the kernel's answer, says there is
+  no such process (a zombie, too, on macOS). macOS's ps fails for a pid past its
+  PID_MAX (99999): the tests' made-up pid 999999 read as a live job until this
+  fallback.
 - The caller's ancestors come from the same listing as the processes matched, and
   a link missing from it raises: safekill, safeps and waitone then act on nothing
   and exit 5. Linux ends the walk at a failed read, as it always has. On the

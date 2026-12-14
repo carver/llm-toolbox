@@ -3954,7 +3954,9 @@ def measuring(box):
 
 def waits_on_busy_cores(job, log):
     """Check that heavy, past a deadline, still runs and waits on cores it said were
-    at least half busy: a reading under half would have started its job."""
+    at least half busy: a reading under half would have started its job. A source
+    that read idle time as busy would pass this too; the source's own test of a
+    spinning child against idle time (above) guards against that."""
     assert job.poll() is None, log.read_text()
     shares = re.findall(r"are (\d+)% busy", log.read_text())
     assert shares and all(50 <= int(share) <= 100 for share in shares), log.read_text()

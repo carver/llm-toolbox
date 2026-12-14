@@ -1882,7 +1882,8 @@ def seconds_check(repo):
         "  echo 'needs a lint: src/main.rs'\n"
         '  exit "$CHECK_SECONDS_EXIT"\n'
         "fi\n"
-        'echo "nice-$(nice)" >> "$log"\n'
+        # ps, not a bare `nice`, which BSD's prints its usage for.
+        'echo "nice-$(ps -o nice= -p $$ | tr -d " ")" >> "$log"\n'
         'case "${HEAVY_SLOT:-}" in "outside "*) echo outside >> "$log" ;; esac\n'
         'echo agent >> "$log"',
     )

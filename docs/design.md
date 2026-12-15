@@ -428,7 +428,7 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   3-core runner, it is s, so nothing changes there; the function is written as `s - (N -
   L)(1 - s) / L` so that holds to the bit. Sharing (`SHARE_FIT`, `SHARE_IDLE`), the
   `--alone` outside-work measure, perf promises' load share and `waits --until-quiet`
-  keep the machine's share: for a timing, the other lane's job is outside work. The
+  keep the machine's share: for a timing, work on any core is outside work. The
   lines count the machine's idle cores and say what would start the job: `heavy: waiting
   for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
   once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `heavy: the machine

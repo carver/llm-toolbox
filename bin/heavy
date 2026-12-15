@@ -290,6 +290,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import cores
 import heavyjobs
 import heavyqueue
 import machinespeed
@@ -429,8 +430,8 @@ LOADAVG = Path("/proc/loadavg")
 def load_average():
     """The 1-minute load average, from /proc/loadavg (or the HEAVY_LOADAVG file, the
     tests' stand-in), or getloadavg(3) where there is no such file, as on macOS."""
-    path = Path(os.environ.get("HEAVY_LOADAVG") or LOADAVG)
-    if path == LOADAVG and not path.exists():
+    path = cores.system_file(os.environ.get("HEAVY_LOADAVG"), LOADAVG)
+    if path is None:
         return os.getloadavg()[0]
     return float(path.read_text().split()[0])
 

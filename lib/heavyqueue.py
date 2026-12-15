@@ -458,14 +458,14 @@ def free_memory():
     """MemAvailable in bytes, from /proc/meminfo (or the HEAVY_MEMINFO file); without
     the file, as on macOS, what Mach counts free (lib/mach.py's free_bytes); or None
     when it can't be read."""
-    source = os.environ.get("HEAVY_MEMINFO") or MEMINFO
-    if source == MEMINFO and not MEMINFO.exists():
+    source = cores.system_file(os.environ.get("HEAVY_MEMINFO"), MEMINFO)
+    if source is None:
         try:
             return mach.free_bytes()
         except OSError:
             return None
     try:
-        text = Path(source).read_text()
+        text = source.read_text()
     except OSError:
         return None
     for line in text.splitlines():

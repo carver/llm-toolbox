@@ -30,6 +30,7 @@ import cores
 import fifo
 import heavyjobs
 import heavyqueue
+import mach
 import machinespeed
 import procinfo
 
@@ -4264,22 +4265,43 @@ def test_until_quiet_reads_the_systems_load_average_with_no_stand_in(box):
     assert shown == pytest.approx(load, rel=0.5, abs=1), done.stdout
 
 
+def test_free_memory_on_macos_counts_half_the_file_backed_pages_not_speculative():
+    """On GitHub's runner's figures (free 65600, of them speculative 17736,
+    file-backed 229597, purgeable 1055): 65600 + 1055 + (229597 - 17736) / 2."""
+    words = [0] * mach.HOST_VM_INFO64_REV1_COUNT
+    words[mach.FREE], words[mach.SPECULATIVE] = 65600, 17736
+    words[mach.EXTERNAL], words[mach.PURGEABLE] = 229597, 1055
+
+    assert mach.free_pages(words) == 172585
+
+
 @macos_only("Mach's page counts, which vm_stat prints too")
-def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(monkeypatch):
-    """Free, file-backed and purgeable pages, times vm_stat's page size. vm_stat's
-    free pages leave out the speculative ones, which its file-backed count holds."""
+def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(
+    monkeypatch, record_property
+):
+    """Free, speculative and purgeable pages and half the other file-backed ones,
+    times vm_stat's page size: vm_stat's free pages leave out the speculative ones,
+    which its file-backed count holds. The figure and vm_stat's lines go to the junit
+    report's properties."""
     monkeypatch.delenv("HEAVY_MEMINFO", raising=False)
 
     found = heavyqueue.free_memory()
     text = subprocess.run(
         ["vm_stat"], capture_output=True, text=True, check=True
     ).stdout
+    record_property("free_memory", found)
+    record_property("vm_stat", text)
 
     page = int(re.search(r"page size of (\d+) bytes", text)[1])
     counts = re.findall(r"^([\w -]+):\s+(\d+)\.$", text, re.MULTILINE)
     pages = {name: int(count) for name, count in counts}
-    names = ("Pages free", "File-backed pages", "Pages purgeable")
-    expected = sum(pages[name] for name in names) * page
+    speculative = pages["Pages speculative"]
+    expected = (
+        pages["Pages free"]
+        + speculative
+        + pages["Pages purgeable"]
+        + (pages["File-backed pages"] - speculative) / 2
+    ) * page
     assert found == pytest.approx(expected, rel=0.05), (found, text)
 
 

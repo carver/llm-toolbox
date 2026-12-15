@@ -440,28 +440,38 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   runs. Rejected: keeping the machine-wide bar (the lanes serialize); subtracting the
   other lane's holder's CPU time (per-job CPU through `ps` misses reaped children's
   time, and the bar would still depend on the machine's size).
-- Free memory without `/proc/meminfo` is `host_statistics64`'s free, file-backed
-  (`external_page_count`) and purgeable pages times `host_page_size`, chosen over
-  `vm_stat` because heavy asks at every poll while a waiter may share or run outside the
-  queue, and a call took 4 microseconds where `vm_stat` would be a process each time.
-  The pages it counts are macOS's counterparts of what Linux's MemAvailable counts, free
-  pages and page cache, which heavy's 4 GiB bar was set against (2026-12-15, the user's
-  choice). It is no promise that a job gets that much without compressing: macOS
-  compresses anonymous pages as soon as free pages run short, whatever the file-backed
-  count. The first port's free + inactive + purgeable counted the anonymous inactive
-  pages, which free only by compressing, and macOS's memory-pressure level (active +
-  inactive + free) overstates more. The kernel's own figure is another sum: macOS's
-  kernel, built without jetsam, gives memorystatus active + inactive + free +
-  speculative pages (`osfmk/vm/vm_page.h:1528` and `1549`). By XNU's source, the
-  speculative pages are in both the kernel's free count and the file-backed one, so they
-  are taken out once, and purgeable pages belong only to anonymous objects, so they
-  aren't among the file-backed (`lib/mach.py`'s `free_bytes` cites the lines). That
-  makes it `vm_stat`'s `Pages free` + `File-backed pages` + `Pages purgeable`. On the
-  runner it read 4514594816 bytes (4.2 GiB) against `vm_stat`'s (47694 + 227165 + 1096)
-  pages of 16384 bytes, 4521246720, read a moment later, where the old sum read
-  3570843648 (3.3 GiB) and `memory_pressure` said `System-wide memory free percentage:
-  83%` of 7 GiB. The new figure is higher there: most of the file-backed pages are
-  active, which the old sum left out. It puts the runner over the 4 GiB a sharer needs.
+- Free memory without `/proc/meminfo` is a cautious sum of `host_statistics64`'s
+  pages, times `host_page_size`: the free count (which holds the speculative pages),
+  the purgeable pages, and half of the file-backed pages (`external_page_count`) that
+  aren't speculative, `free + purgeable + (external - speculative) / 2`
+  (`mach.free_pages`). The user's reason (2026-12-15): "use the cautious rule because I
+  don't want it to interfere with the main usage, and RAM isn't isolated from daily
+  driver stuff". A Mac's memory serves whatever its owner is doing, and file-backed
+  pages include ones in active use, so only half are counted as there to take. The half
+  is a judgment, not a figure the kernel gives. The 4 GiB bar for a job beside others
+  stays. `host_statistics64` was chosen over `vm_stat` because heavy asks at every poll
+  while a waiter may share or run outside the queue, and a call took 4 microseconds
+  where `vm_stat` would be a process each time. By XNU's source, the speculative pages
+  are in both the kernel's free count and the file-backed one, so they count once, in
+  full, and purgeable pages belong only to anonymous objects, so they aren't among the
+  file-backed (`free_pages`' docstring cites the lines). No sum is a promise that a job
+  gets that much without compressing: while the inactive anonymous pages pass a
+  twentieth of the inactive target, the page-out scan takes two of them, to compress,
+  for each file-backed page it drops, and the branch that would prefer file-backed pages
+  is compiled only for jetsam, which no macOS kernel config enables
+  (`osfmk/vm/vm_pageout.c:2646`, `2680`, `2648-2677`).
+  Two sums came before. The first port's free + inactive + purgeable counted the
+  anonymous inactive pages, which free only by compressing; macOS's own figure,
+  memorystatus's active + inactive + free + speculative pages
+  (`osfmk/vm/vm_page.h:1528` and `1549`), counts them too. The second, free, file-backed
+  and purgeable pages in full (the counterparts of what Linux's MemAvailable counts),
+  read 4514594816 bytes (4.2 GiB) on the runner against `vm_stat`'s (47694 + 227165 +
+  1096) pages of 16384 bytes read a moment later, where the first read 3570843648 (3.3
+  GiB) and `memory_pressure` said `System-wide memory free percentage: 83%` of 7 GiB. On
+  another run's figures (free 65600, of them speculative 17736, file-backed 229597,
+  purgeable 1055) the cautious sum is 172585 pages, 2.63 GiB, where the second read 4.25
+  GiB and the first 3.31: under the 4 GiB bar, so heavy refuses `--share` and runs no
+  `--few-seconds` job outside the queue there.
 - The load average for `heavy waits --until-quiet` is `os.getloadavg()` without
   `/proc/loadavg`.
 - Left as the code took them: the out-of-memory count (`/proc/vmstat`), which macOS

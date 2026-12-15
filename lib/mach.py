@@ -10,13 +10,18 @@ second matched `top`'s to within a point; a call took about 40 microseconds."""
 import ctypes
 import functools
 
-PORT = ctypes.c_uint  # mach_port_t, natural_t and mach_msg_type_number_t alike
+# Mach's 32-bit word: tick counts, vm_statistics64's words and the lengths the calls
+# take (mach_msg_type_number_t); a port (mach_port_t) is one too.
+natural_t = ctypes.c_uint
+mach_port_t = natural_t
 PROCESSOR_CPU_LOAD_INFO = 2  # mach/processor_info.h
 CPU_STATES = 4  # user, system, idle, nice: CPU_STATE_USER 0 to CPU_STATE_NICE 3
 HOST_VM_INFO64 = 4  # mach/host_info.h
-# HOST_VM_INFO64_COUNT, vm_statistics64's size in 32-bit words, and the words of the
-# counts free_bytes adds: free_count, inactive_count and purgeable_count.
-VM_INFO64_WORDS = 38
+# HOST_VM_INFO64_REV1_COUNT: vm_statistics64 up to its rev1 fields, in 32-bit words.
+# HOST_VM_INFO64_COUNT is 40 in current XNU (rev2 adds swapped_count); asked for 38,
+# the kernel fills the rev1 fields, which hold every count free_bytes adds:
+# free_count, inactive_count and purgeable_count, at these words.
+HOST_VM_INFO64_REV1_COUNT = 38
 FREE, INACTIVE, PURGEABLE = 0, 2, 22
 
 
@@ -24,28 +29,28 @@ FREE, INACTIVE, PURGEABLE = 0, 2, 22
 def _host():
     """(libSystem with the calls' signatures set, this host's port, this task's)."""
     lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-    lib.mach_host_self.restype, lib.mach_host_self.argtypes = PORT, []
+    lib.mach_host_self.restype, lib.mach_host_self.argtypes = mach_port_t, []
     lib.host_processor_info.restype = ctypes.c_int  # kern_return_t
     lib.host_processor_info.argtypes = [
-        PORT,
+        mach_port_t,
         ctypes.c_int,  # processor_flavor_t
-        ctypes.POINTER(PORT),  # the cores
-        ctypes.POINTER(ctypes.POINTER(PORT)),  # processor_info_array_t
-        ctypes.POINTER(PORT),  # its length in words
+        ctypes.POINTER(natural_t),  # the cores
+        ctypes.POINTER(ctypes.POINTER(natural_t)),  # processor_info_array_t
+        ctypes.POINTER(natural_t),  # its length in words
     ]
     lib.vm_deallocate.restype = ctypes.c_int
-    lib.vm_deallocate.argtypes = [PORT, ctypes.c_size_t, ctypes.c_size_t]
+    lib.vm_deallocate.argtypes = [mach_port_t, ctypes.c_size_t, ctypes.c_size_t]
     lib.host_statistics64.restype = ctypes.c_int
     lib.host_statistics64.argtypes = [
-        PORT,
+        mach_port_t,
         ctypes.c_int,  # host_flavor_t
-        ctypes.POINTER(PORT),  # host_info64_t
-        ctypes.POINTER(PORT),  # its length in words, in and out
+        ctypes.POINTER(natural_t),  # host_info64_t
+        ctypes.POINTER(natural_t),  # its length in words, in and out
     ]
     lib.host_page_size.restype = ctypes.c_int
-    lib.host_page_size.argtypes = [PORT, ctypes.POINTER(ctypes.c_size_t)]
+    lib.host_page_size.argtypes = [mach_port_t, ctypes.POINTER(ctypes.c_size_t)]
     # mach_task_self() is a macro for this variable.
-    return lib, lib.mach_host_self(), PORT.in_dll(lib, "mach_task_self_").value
+    return lib, lib.mach_host_self(), mach_port_t.in_dll(lib, "mach_task_self_").value
 
 
 def cpu_ticks():
@@ -54,7 +59,7 @@ def cpu_ticks():
     hands back is freed (vm_deallocate), since heavy reads it at every poll while it
     waits."""
     lib, host, task = _host()
-    count, info, words = PORT(), ctypes.POINTER(PORT)(), PORT()
+    count, info, words = natural_t(), ctypes.POINTER(natural_t)(), natural_t()
     status = lib.host_processor_info(
         host,
         PROCESSOR_CPU_LOAD_INFO,
@@ -71,7 +76,7 @@ def cpu_ticks():
         ]
     finally:
         address = ctypes.cast(info, ctypes.c_void_p).value
-        lib.vm_deallocate(task, address, words.value * ctypes.sizeof(PORT))
+        lib.vm_deallocate(task, address, words.value * ctypes.sizeof(natural_t))
 
 
 def free_bytes():
@@ -80,7 +85,10 @@ def free_bytes():
     holds the speculative pages vm_stat lists apart), times the kernel's page size
     (host_page_size), which vm_stat prints too."""
     lib, host, _ = _host()
-    stats, words = (PORT * VM_INFO64_WORDS)(), PORT(VM_INFO64_WORDS)
+    stats, words = (
+        (natural_t * HOST_VM_INFO64_REV1_COUNT)(),
+        natural_t(HOST_VM_INFO64_REV1_COUNT),
+    )
     status = lib.host_statistics64(host, HOST_VM_INFO64, stats, ctypes.byref(words))
     if status != 0:
         raise OSError(f"host_statistics64 failed (kern_return_t {status})")

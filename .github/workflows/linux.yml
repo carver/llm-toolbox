@@ -1,0 +1,55 @@
+# The whole test suite on Linux, beside macos.yml's on macOS. wt-ship already runs
+# .githooks/agent-pre-commit on the tip of every landing made in the sandbox, so
+# this job mostly repeats that; what it adds is a run on a second Linux (GitHub's
+# Ubuntu image: other versions of git, bash and coreutils, 4 cores, no sandbox
+# proxy) and a check of commits pushed without wt-ship, as from the host.
+#
+# No test is expected to fail here, so there is no list like
+# macos-known-failures.txt: a failure is a bug, or a test bound to the sandbox.
+# The junit artifact holds every result: `gh run download RUN -n junit-linux`.
+name: Linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+      # path-refs and build-state search with rg; drive-agent's tests run tmux.
+      - run: sudo apt-get install -y -q ripgrep tmux
+      # web-shot's tests drive a real Chromium and skip without one; the version is
+      # the Playwright web-shot pins, read from its dependencies line.
+      - name: Chromium for web-shot
+        run: |
+          playwright=$(grep '^# dependencies' bin/web-shot | grep -o 'playwright==[0-9.]*')
+          uv run -q --no-project --with "$playwright" playwright install --with-deps chromium
+      - name: Platform
+        run: |
+          uname -a
+          nproc
+          python3 --version
+          bash --version | head -1
+          git --version
+          sudo -n true && echo "passwordless sudo" || echo "no passwordless sudo"
+      - name: Suite
+        run: |
+          uv run -q --no-project --with-requirements requirements-dev.txt \
+            pytest -q -p no:cacheprovider -rfEs --junitxml=junit.xml
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-linux
+          path: junit.xml
+          retention-days: 14

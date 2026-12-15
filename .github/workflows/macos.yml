@@ -1,6 +1,6 @@
-# The whole test suite on macOS. Linux is checked locally: wt-ship runs
-# .githooks/agent-pre-commit on the tip of every landing, so this job is the only
-# place the tools meet macOS.
+# The whole test suite on macOS. Linux is checked locally, where wt-ship runs
+# .githooks/agent-pre-commit on the tip of every landing, and by linux.yml; this
+# job is the only place the tools meet macOS.
 #
 # Tests that fail on macOS today are listed in macos-known-failures.txt, grouped by
 # the port that will fix them; conftest.py marks each listed test xfail(strict=True)

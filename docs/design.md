@@ -430,7 +430,7 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   3-core runner, it is s, so nothing changes there; the function is written as `s - (N -
   L)(1 - s) / L` so that holds to the bit. Sharing (`SHARE_FIT`, `SHARE_IDLE`), the
   `--alone` outside-work measure, perf promises' load share and `waits --until-quiet`
-  keep the machine's share: for a timing, the other lane's job is outside work. The
+  keep the machine's share: for a timing, work on any core is outside work. The
   lines count the machine's idle cores and say what would start the job: `heavy: waiting
   for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
   once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `the machine averaged
@@ -442,6 +442,30 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   runs. Rejected: keeping the machine-wide bar (the lanes serialize); subtracting the
   other lane's holder's CPU time (per-job CPU through `ps` misses reaped children's
   time, and the bar would still depend on the machine's size).
+- There, `--alone` means no other heavy job runs while it does, in either lane
+  (2026-12-15). Once the idle-core rule let the other lane's job start beside an
+  `--alone` job, that job ran on the `--alone` job's cores, and the timing's line said
+  "may be off; run it again" more often. Asked whether alone should mean alone there,
+  the user answered "yes, alone should plainly mean alone". So an `--alone` job starts
+  only when no job holds a slot (holder or sharer) in either lane, and while it holds
+  one no job starts or shares in either lane, a `--few-seconds` job included.
+  `heavyqueue.alone_keeps_all` decides it, by `cores.pinnable()`, in one place, and
+  `apart_from` reads the other lane's slots, which already carry `alone=1`, so no new
+  file is needed. On Linux nothing changes: the other lane's job runs on cores of its
+  own, so it starts beside an `--alone` job, and a `--few-seconds` job runs outside the
+  queue beside a long `--alone` job (on the normal lane's cores) as before; only the
+  `--alone` job's own lane is kept to it. A waiter says what it waits for in one line,
+  ``heavy: waiting for the long lane's --alone job, s-l's `CMD` in DIR, to end: jobs
+  aren't pinned to cores on this system, so no other job runs beside an --alone one.``,
+  and an `--alone` job waiting for the other lane's ``heavy: waiting for the long lane's
+  job, s-l's `CMD` in DIR, to end: jobs aren't pinned to cores on this system, so an
+  --alone job starts only once no other job runs.``. `heavy status` ends an unpinned
+  `--alone` holder's line with `--alone: no other job starts until it ends`, and lists
+  an unpinned `--alone` waiter `as --alone`, ending its line with the other lane's job
+  it waits for, if any: ``; it starts only after the long lane's job, s-l's `CMD` in
+  DIR, ends``. A heavy inside a job still runs at once, and a `--few-seconds` job
+  already running outside the queue holds no slot, so an `--alone` job doesn't wait for
+  it, as on Linux.
 - Free memory without `/proc/meminfo` is a cautious sum of `host_statistics64`'s
   pages, times `host_page_size`: the free count (which holds the speculative pages),
   the purgeable pages, and half of the file-backed pages (`external_page_count`) that

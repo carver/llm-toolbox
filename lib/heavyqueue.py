@@ -3,8 +3,9 @@ running one CPU-heavy job at a time at full priority (its holder), first come fi
 served, once the cores the job would use are quiet; and beside it, when there's room,
 one more at nice 10 (its sharer). Where jobs can't be pinned (cores.pinnable), a job
 runs on any core, so the busy time of a job's cores is read as the whole machine's
-(watched_cores), and whether a lane's job may start counts the machine's idle cores
-against the lane's (lane_busy).
+(watched_cores), whether a lane's job may start counts the machine's idle cores
+against the lane's (lane_busy), and an `--alone` job runs with no other heavy job
+(alone_keeps_all).
 
 A long job (`--long`) gets the last quarter of the cores; while one runs or waits, a
 normal job gets the rest, and otherwise all of them. With fewer than 4 cores there is
@@ -730,6 +731,37 @@ def slot_text(lane, name="slot"):
     return fifo.slot_text(folder / name, folder, stale=stale)
 
 
+def alone_keeps_all():
+    """Whether an --alone job keeps every other heavy job off the machine while it
+    runs: where jobs aren't pinned (cores.pinnable), each lane's job runs on any core,
+    the --alone job's included, so the lanes can't keep apart. Where they are pinned,
+    the other lane's job runs on cores of its own, and only the --alone job's lane is
+    kept to it."""
+    return not cores.pinnable()
+
+
+# Why a job waits for, or beside, an --alone job where alone_keeps_all.
+NOT_PINNED = "jobs aren't pinned to cores on this system"
+APART_ALONE = f"{NOT_PINNED}, so an --alone job starts only once no other job runs"
+APART_OTHER = f"{NOT_PINNED}, so no other job runs beside an --alone one"
+
+
+def apart_from(lane, alone):
+    """Where alone_keeps_all, the (lane, slot text) of a job in another lane that
+    keeps a job in lane from starting or sharing now: any job there, for an --alone
+    one (alone), else an --alone holder; or None. Elsewhere None, reading no slot."""
+    if not alone_keeps_all():
+        return None
+    for other in LANES:
+        if other == lane:
+            continue
+        for name in SLOTS:
+            text = slot_text(other, name)
+            if text is not None and (alone or fields(text).get("alone")):
+                return other, text
+    return None
+
+
 def lane_cores(lane, cpus):
     """The cores a job in lane would run on, if it started now: the long lane's
     quarter, or for the normal lane every core, less the quarter while a long job
@@ -772,7 +804,8 @@ def turn(
     share, for room beside its lane's holder; then hold the slot while the body runs,
     yielding the Job to run with. Inside a job that holds a slot, yield at once.
     hint=False leaves out the PR hint, for a commit check, which has nothing to push
-    yet. alone: no job shares the lane beside this one. front: join the lane's queue
+    yet. alone: no job shares the lane beside this one, and where alone_keeps_all, no
+    job runs in either lane beside it (apart_from). front: join the lane's queue
     ahead of every waiter that didn't ask to (fifo.join's front), for wt-ship's checks
     while it holds the main tree; the running job isn't stopped. quick: seconds of
     work, which runs at once outside the queue, taking no slot, while the lane's cores
@@ -995,6 +1028,11 @@ class Lull:
         queue now, or None when it can."""
         if fields(slot_text(self.lane) or "").get("alone"):
             return "the lane's holder runs --alone, so nothing runs beside it"
+        found = apart_from(self.lane, False)
+        if found is not None:
+            other, text = found
+            whose = Holder.parse(text).session
+            return f"the {other} lane runs {whose}'s --alone job, and {NOT_PINNED}"
         if mean >= self.limit:
             return self.reading.averaged(self.lane, mean, self.window, self.limit)
         short = memory_short()
@@ -1065,6 +1103,14 @@ class Bid:
         if fields(seen.held).get("alone"):
             line = "heavy: the lane's holder runs --alone, so nothing shares it."
             return Verdict(None, "alone", line)
+        found = apart_from(self.lane, False)
+        if found is not None:
+            other, text = found
+            line = (
+                f"heavy: the {other} lane runs an --alone job,"
+                f" {Holder.parse(text).session}'s {doing(text)}: {APART_OTHER}."
+            )
+            return Verdict(None, ("apart", first_line(text)), line)
         if seen.shared is not None:
             sharer = Holder.parse(seen.shared)
             line = (
@@ -1145,6 +1191,8 @@ class Bid:
             if now is None or first_line(now) != first_line(held):
                 return None
             if fields(now).get("alone") or slot_text(self.lane, "share") is not None:
+                return None
+            if apart_from(self.lane, False) is not None:
                 return None
             allowed = lane_cores(self.lane, self.cpus)
             cpus = [cpu for cpu in holder_cpus if cpu in allowed] or allowed
@@ -1242,7 +1290,7 @@ class Waiter:
         held, ahead = seen.held, seen.ahead
         if held is None and not ahead:
             if not (self.alone and seen.shared is not None):
-                return None
+                return self.apart()
             sharer = Holder.parse(seen.shared)
             return (first_line(seen.shared), 0), (
                 f"heavy: waiting for {sharer.session}'s {doing(seen.shared)}, which"
@@ -1262,12 +1310,34 @@ class Waiter:
         key = (first_line(first), len(ahead))
         return key, f"heavy: waiting for the {self.lane} lane: {line}."
 
+    def apart(self):
+        """(a key, a line) naming the job in another lane this one waits on, by
+        apart_from, or None."""
+        found = apart_from(self.lane, self.alone)
+        if found is None:
+            return None
+        other, text = found
+        whose = Holder.parse(text).session
+        if self.alone:
+            line = (
+                f"heavy: waiting for the {other} lane's job, {whose}'s {doing(text)},"
+                f" to end: {APART_ALONE}."
+            )
+        else:
+            line = (
+                f"heavy: waiting for the {other} lane's --alone job, {whose}'s"
+                f" {doing(text)}, to end: {APART_OTHER}."
+            )
+        return (first_line(text), "apart"), line
+
     def start(self):
         """Decide the job's cores and take the slot, under the lock both lanes share:
         the Start, or None when the slot went first, a long job's quarter is still in
         a normal job's hands, or (for `--alone`) the lane has a sharer."""
         with fifo.locked(base()):
             if self.alone and slot_text(self.lane, "share") is not None:
+                return None
+            if apart_from(self.lane, self.alone) is not None:
                 return None
             if self.lane == "long":
                 in_use, user = set(), None
@@ -1326,9 +1396,11 @@ def status():
         if held is not None:
             jobs += 1
             holder, about = Holder.parse(held), fields(held)
+            kept = about.get("alone") and alone_keeps_all()
             lines.append(
                 f"  running for {ago(holder)}: {doing(held)}, {holder.session},"
                 f" on cores {about.get('cores', '?')}{usual(held)}"
+                + (", --alone: no other job starts until it ends" if kept else "")
             )
         shared = slot_text(lane, "share")
         if shared is not None:
@@ -1344,9 +1416,19 @@ def status():
             holder, about = Holder.parse(text), fields(text)
             where = ", at the front" if about.get("front") else ""
             where += " as --few-seconds" if about.get("quick") else ""
+            alone = about.get("alone") and alone_keeps_all()
+            where += " as --alone" if alone else ""
+            found = apart_from(lane, True) if alone else None
+            after = ""
+            if found is not None:
+                other, theirs = found
+                after = (
+                    f"; it starts only after the {other} lane's job,"
+                    f" {Holder.parse(theirs).session}'s {doing(theirs)}, ends"
+                )
             lines.append(
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"
-                f" {holder.session}{usual(text)}"
+                f" {holder.session}{usual(text)}{after}"
             )
     if jobs and not cores.pinnable():
         lines.append(UNPINNED)

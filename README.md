@@ -605,10 +605,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   CMD runs in the foreground with the terminal, pinned to those cores
   (`CARGO_BUILD_JOBS` to match; on macOS, which can't pin, by
   `CARGO_BUILD_JOBS` alone), and heavy exits with its status. On macOS a job
-  runs on any core, so heavy waits for the whole machine, not a lane's cores,
-  to fall under each bar (half busy to start, 25% for `--few-seconds`, 30% to
-  share): a job in one lane holds back a job in the other, and a small or busy
-  Mac can wait minutes. With
+  runs on any core, so a lane's job starts once the machine's idle cores come
+  to more than half the lane's (three quarters for `--few-seconds`): on 12
+  cores a long job on 3 starts beside a normal job using 9. With
   `--share`, a job can start beside a lane's holder at nice 10: the first such
   waiter whose usual cores fit beside the holder's in three quarters of the
   holder's cores, or any once those cores have averaged under 30% busy for
@@ -703,11 +702,12 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   look, stops it once it lets go; a wait of `$FIFO_LOCK_SECONDS` (5) for that lock
   names the process holding it, and how to continue it when it's stopped. For
   the tests, `$HEAVY_BUSY` names a file that stands in for how busy the cores
-  are, `$HEAVY_MEMINFO`, `$HEAVY_VMSTAT` and `$HEAVY_STAT` ones for
-  `/proc/meminfo`, `/proc/vmstat` and `/proc/stat`, `$HEAVY_SCCACHE_CPU` one
-  for sccache's server's CPU time, and `$HEAVY_CORES_USED` a run's measured
-  cores. A command that fails while the out-of-memory killer ends a process
-  hears so, and to run it again if the failure looks odd.
+  are (the machine's, on macOS), `$HEAVY_MEMINFO`, `$HEAVY_VMSTAT` and
+  `$HEAVY_STAT` ones for `/proc/meminfo`, `/proc/vmstat` and `/proc/stat`,
+  `$HEAVY_SCCACHE_CPU` one for sccache's server's CPU time, and
+  `$HEAVY_CORES_USED` a run's measured cores. A command that fails while the
+  out-of-memory killer ends a process hears so, and to run it again if the
+  failure looks odd.
 - **heavy-bench**: `heavy-bench --out DIR NAME=CMD ...` times commands against
   each other for a benchmark of minutes: each run is its own `heavy --alone`
   job, so other sessions' jobs go between runs, and the variants interleave
@@ -1441,12 +1441,14 @@ to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs o
 There is no speed probe, so no `--alone` line names the machine's speed.
 heavy measures a Mac through Mach, in place of `/proc`: each core's CPU ticks
 and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Since a
-job runs on any core, every busy share it reads for a lane is the whole
-machine's, performance and efficiency cores alike. So heavy waits for the
-whole machine to fall under its bars (50% busy to start, 25% for
-`--few-seconds`, 30% to share), a job in one lane holds back a job in the
-other, and a small or busy Mac can wait minutes: GitHub's 3-core runner, idle,
-sat at 32-86% busy and kept `heavy -- true` waiting over 3 minutes. macOS
+job runs on any core, heavy reads the whole machine, performance and
+efficiency cores alike. A lane's job starts once the machine's idle cores come
+to more than half the lane's (more than three quarters for `--few-seconds`),
+so on 12 cores a long job on 3 starts beside a normal job using 9; sharing
+still needs the machine's cores under 30% busy. The waiting lines and `heavy
+status` count idle cores. A Mac too small to split, or a busy one, can wait
+minutes: GitHub's 3-core runner, idle, sat at 32-86% busy and kept `heavy --
+true` waiting over 3 minutes. macOS
 counts no OOM kills and `ps` gives no reaped children's CPU time, so a failed
 job never hears of the OOM killer, and the compiles of an sccache server
 already running count as other work, not the job's.

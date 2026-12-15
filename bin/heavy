@@ -33,11 +33,12 @@ to a free lane, nobody waiting, starts at the first quiet sample. CMD then runs 
 foreground, pinned to those cores (CARGO_BUILD_JOBS set to match; macOS can't pin, so
 there CARGO_BUILD_JOBS alone keeps a build to their count, as `heavy status` says), with
 this call's environment, folder, terminal and output, and heavy exits with its status.
-Where jobs aren't pinned, as on macOS, a job runs on any core, so every share and busy
-time heavy reads for a lane's cores is the whole machine's instead: heavy waits for the
-whole machine to fall under each bar (half busy to start, 25% for --few-seconds, 30% to
-share), a job in one lane holds back a job in the other, and a small or busy Mac can
-wait minutes.
+Where jobs aren't pinned, as on macOS, a job runs on any core, so heavy reads the whole
+machine instead of a lane's cores. A lane's job starts once the machine's idle cores
+come to more than half the lane's (more than three quarters for --few-seconds): on 12
+cores, a normal job on 9 starts with up to 7.5 cores busy, and a long job on 3 with up
+to 10.5, so beside a normal job using 9. Sharing and an --alone job's line read the
+machine's cores as they are. A Mac too small to split, or a busy one, can wait minutes.
 Commit checks join the queue on their own, through agent-commit-gate. wt-ship takes one
 job for a landing's check when it needs the queue, and while it holds a main tree's
 claim, the job joins at the queue's front, ahead of every waiter that didn't (first come
@@ -252,7 +253,8 @@ Environment:
   HEAVY_LOADAVG        a file that stands in for /proc/loadavg (tests)
   FIFO_LOCK_SECONDS    seconds of waiting for the queue's lock before naming its
                        holder (default 5; the tests shorten it)
-  HEAVY_BUSY           a file whose number stands in for how busy the cores are (tests)
+  HEAVY_BUSY           a file whose number stands in for how busy the cores read are,
+                       the machine's where jobs aren't pinned (tests)
   HEAVY_MEMINFO        a file that stands in for /proc/meminfo (tests)
   HEAVY_VMSTAT         a file that stands in for /proc/vmstat (tests)
   HEAVY_STAT           a file that stands in for /proc/stat, for an --alone job's

@@ -368,9 +368,10 @@ def test_where_jobs_arent_pinned_a_few_seconds_job_at_exactly_its_bar_says_so(
         finish(proc)
 
     assert (
-        "heavy: the machine averaged 6.75 of its 12 cores idle over 0.1 s (at most 9"
-        " counted a sample); a --few-seconds job in the normal lane needs more than"
-        " 6.75, so this one waits at the queue's front.\n"
+        "heavy: the machine averaged 6.75 of its 12 cores idle over 0.1 s, counting at"
+        " most the normal lane's 9 a sample; this --few-seconds job waits at the"
+        " queue's front and runs once that average comes to more than 6.75, or once"
+        " it heads the lane.\n"
     ) in log.read_text(), log.read_text()
 
 
@@ -1192,9 +1193,8 @@ def test_a_few_seconds_refusal_counts_its_lanes_capped_average_not_the_last_samp
     said = reading.averaged(0.5, 2, 0.25)
 
     assert said == (
-        "the machine averaged 1.5 of its 12 cores idle over 2 s (at most 3 counted a"
-        " sample); a --few-seconds job in the long lane needs more than 2.25, so this"
-        " one waits at the queue's front"
+        "the machine averaged 1.5 of its 12 cores idle over 2 s, counting at most the"
+        " long lane's 3 a sample"
     )
 
 
@@ -1207,7 +1207,6 @@ def test_a_few_seconds_refusal_never_prints_an_average_above_its_bar():
 
     assert "averaged 6.75 of its 12" in nine.averaged(0.25, 2, 0.25)
     assert "averaged 4.66667 of its 12" in seven.averaged(1 / 3, 2, 1 / 3)
-    assert "needs more than 4.66667," in seven.averaged(1 / 3, 2, 1 / 3)
 
 
 def test_a_few_seconds_refusal_gives_its_average_to_two_decimals():
@@ -1403,9 +1402,10 @@ def test_where_jobs_arent_pinned_a_few_seconds_job_counts_the_machines_idle_core
     else:
         line = (
             f"heavy: the machine averaged {0.1 * len(CPUS):g} of its {len(CPUS)}"
-            f" cores idle over 0.1 s (at most {len(rest)} counted a sample); a"
-            f" --few-seconds job in the normal lane needs more than"
-            f" {0.75 * len(rest):g}, so this one waits at the queue's front.\n"
+            f" cores idle over 0.1 s, counting at most the normal lane's {len(rest)}"
+            " a sample; this --few-seconds job waits at the queue's front and runs"
+            f" once that average comes to more than {0.75 * len(rest):g}, or once it"
+            " heads the lane.\n"
         )
     assert line in log.read_text(), log.read_text()
 

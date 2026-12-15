@@ -283,23 +283,20 @@ class Reading(NamedTuple):
         )
 
     def averaged(self, mean, window, bar):
-        """Why a --few-seconds job on these cpus, read mean busy on average over
-        window seconds (as share is), doesn't pass bar, and so waits at the queue's
-        front. Unpinned, the idle cores printed are the average the bar judged, each
-        sample capped at the lane's cores, to two decimals and never above the bar as
-        printed."""
+        """How busy a --few-seconds job's cpus read, mean busy on average over window
+        seconds (as share is), which doesn't pass bar. Unpinned, the idle cores
+        printed are the average the bar judged, each sample capped at the lane's
+        cores, to two decimals and never above need(bar) printed with :g."""
         if self.machine is None:
             return (
                 f"cores {span(self.cpus)} averaged {mean:.0%} busy over"
-                f" {window:g} s, not under {bar:.0%}, {QUICK_WAITS}"
+                f" {window:g} s, not under {bar:.0%}"
             )
-        need = self.need(bar)
-        idle = min(round(len(self.cpus) * (1 - mean), 2), need)
+        idle = min(round(len(self.cpus) * (1 - mean), 2), self.need(bar))
         return (
             f"the machine averaged {idle:g} of its {self.machine} cores idle over"
-            f" {window:g} s (at most {len(self.cpus)} counted a sample); a"
-            f" --few-seconds job in the {self.lane} lane needs more than {need:g},"
-            " so this one waits at the queue's front"
+            f" {window:g} s, counting at most the {self.lane} lane's"
+            f" {len(self.cpus)} a sample"
         )
 
     def status(self):
@@ -1052,7 +1049,15 @@ class Lull:
                 f" {QUICK_WAITS}"
             )
         if mean >= self.limit:
-            return self.reading.averaged(mean, self.window, self.limit)
+            said = self.reading.averaged(mean, self.window, self.limit)
+            if self.reading.machine is None:
+                return f"{said}, {QUICK_WAITS}"
+            need = self.reading.need(self.limit)
+            return (
+                f"{said}; this --few-seconds job waits at the queue's front and runs"
+                f" once that average comes to more than {need:g}, or once it heads"
+                " the lane"
+            )
         short = memory_short()
         return short and (
             f"too little free memory to run outside the queue {short}, {QUICK_WAITS}"

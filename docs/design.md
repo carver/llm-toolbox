@@ -432,13 +432,14 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   lines count the machine's idle cores and say what would start the job: `heavy: waiting
   for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
   once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `heavy: the machine
-  averaged 1.2 of its 12 cores idle over 2 s (at most 9 counted a sample); a
-  --few-seconds job in the normal lane needs more than 6.75, so this one waits at the
-  queue's front.` (each sample counts at most the lane's cores, as `lane_share` does, so
-  the average printed is the one the bar judged, to two decimals and never above the bar
-  as printed: at exactly the bar, one decimal read 6.8 against 6.75), and in `heavy
-  status` `normal lane, cores 0-8: 1.2 of the machine's 12 cores idle; a job starts
-  with more than 4.5 idle`, the machine's idle cores in full. In the tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
+  averaged 1.2 of its 12 cores idle over 2 s, counting at most the normal lane's 9 a
+  sample; this --few-seconds job waits at the queue's front and runs once that average
+  comes to more than 6.75, or once it heads the lane.` (each sample capped at the lane's
+  cores, as `lane_share` caps it, so the average printed is the one the bar judged, to
+  two decimals and never above the bar as printed: at exactly the bar, one decimal read
+  6.8 against 6.75), and in `heavy status` `normal lane, cores 0-8: 1.2 of the machine's
+  12 cores idle; a job starts with more than 4.5 idle`, the machine's idle cores in
+  full. In the tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
   runs. Rejected: keeping the machine-wide bar (the lanes serialize); subtracting the
   other lane's holder's CPU time (per-job CPU through `ps` misses reaped children's
   time, and the bar would still depend on the machine's size).

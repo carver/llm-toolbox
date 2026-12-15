@@ -1928,13 +1928,12 @@ def test_where_jobs_arent_pinned_no_job_starts_while_an_alone_job_runs(
     script = unpinnable if system == "unpinnable" else SCRIPT
     pinned = system == "this" and cores.pinnable()
     holder, release, doing = long_holder(tmp_path, background, script, "--alone")
+    shown = heavy(env, "status", script=script).stdout
     log = tmp_path / "err"
 
     job = background("--", "echo", "ran", script=script, stderr=log)
-    shown = None
     if not pinned:
         wait_until(has_text(log, "heavy: waiting for"), "the job's line")
-        shown = heavy(env, "status", script=script).stdout
         assert job.poll() is None, log.read_text()
         release.touch()
     status, out, _ = finish(job)
@@ -1948,9 +1947,9 @@ def test_where_jobs_arent_pinned_no_job_starts_while_an_alone_job_runs(
         f" {APART} no other job runs beside an --alone one.\n"
     )
     assert (line in log.read_text()) is not pinned, log.read_text()
-    if shown is not None:
-        running = next(ln for ln in shown.splitlines() if "running for" in ln)
-        assert running.endswith(", --alone: no other job starts until it ends"), shown
+    running = next(ln for ln in shown.splitlines() if "running for" in ln)
+    kept = "" if pinned else ", --alone: no other job starts until it ends"
+    assert re.fullmatch(rf".*, s-l, on cores [\d,-]+{re.escape(kept)}", running), shown
 
 
 @pytest.mark.parametrize("system", ["this", "unpinnable"])
@@ -2017,6 +2016,90 @@ def test_where_jobs_arent_pinned_nothing_shares_while_an_alone_job_runs(
     line = (
         f"heavy: the long lane runs an --alone job, s-l's {doing}: {APART} no other"
         " job runs beside an --alone one.\n"
+    )
+    assert line in log.read_text(), log.read_text()
+
+
+def plant(tmp_path, lane_name, slot="slot", about=""):
+    """Put a slot in lane_name's folder held by this test's own process, which lives
+    while the test runs, for `make` in /w: (its path, its text)."""
+    folder = lane(tmp_path, lane_name)
+    folder.mkdir(parents=True, exist_ok=True)
+    text = fifo.Holder.now("s-other").line() + f"cwd=/w\ncmd=make\n{about}"
+    (folder / slot).write_text(text)
+    return folder / slot, text
+
+
+@pytest.fixture
+def unpinned_queue(tmp_path, monkeypatch):
+    """heavyqueue, in this process, on a queue in tmp_path, as where jobs aren't
+    pinned."""
+    monkeypatch.setenv("HEAVY_DIR", str(tmp_path / "heavy"))
+    monkeypatch.setattr(cores, "pinnable", lambda: False)
+    return tmp_path
+
+
+@pytest.mark.parametrize(("alone", "theirs"), [(False, "alone=1\n"), (True, "")])
+def test_where_jobs_arent_pinned_a_job_that_would_start_beside_an_alone_one_doesnt(
+    unpinned_queue, alone, theirs
+):
+    """When an --alone holder ends, waiters in both lanes find their way clear at the
+    same poll. The one that takes its slot second finds the other's under the lock
+    and doesn't start: a job beside the long lane's new --alone holder, or an --alone
+    job beside its new holder."""
+    tmp_path = unpinned_queue
+    plant(tmp_path, "long", about=theirs)
+    folder = lane(tmp_path)
+    folder.mkdir(parents=True)
+    text = fifo.Holder.now("s-test").line() + "cwd=/w\ncmd=true\n"
+    text += "alone=1\n" if alone else ""
+    waiter = heavyqueue.Waiter(
+        "normal", folder, text, folder / "entry", False, CPUS, alone, False
+    )
+
+    assert waiter.start() is None
+    assert not held(tmp_path)
+
+
+def test_where_jobs_arent_pinned_a_sharer_doesnt_start_beside_an_alone_one(
+    unpinned_queue,
+):
+    """A waiter that judged it may share the normal lane finds, under the lock, that
+    an --alone job took the long lane since, and doesn't share."""
+    tmp_path = unpinned_queue
+    slot, holder_text = plant(tmp_path, "normal")
+    plant(tmp_path, "long", about="alone=1\n")
+    text = fifo.Holder.now("s-test").line() + "cwd=/w\ncmd=true\nshare=1\n"
+    bid = heavyqueue.Bid(
+        "normal", slot.parent, text, slot.parent / "entry", CPUS, lambda *_: None
+    )
+
+    assert bid.take(holder_text, CPUS, 1.0) is None
+    assert not (slot.parent / "share").exists()
+
+
+def test_where_jobs_arent_pinned_an_alone_job_waits_for_a_lone_sharer(
+    box, background, unpinnable
+):
+    """The long lane's holder ended and its sharer runs on: unpinned, an --alone job
+    waits for the sharer too, and starts once it ends."""
+    tmp_path, _, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    share, _ = plant(tmp_path, "long", "share")
+    log = tmp_path / "err"
+
+    alone = background("--alone", "--", "echo", "ran", script=unpinnable, stderr=log)
+    wait_until(has_text(log, "heavy: waiting for"), "the --alone job's line")
+    assert alone.poll() is None, log.read_text()
+    share.unlink()
+    status, out, _ = finish(alone)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
+    line = (
+        "heavy: waiting for the long lane's job, s-other's `make` in /w, to end:"
+        f" {APART} an --alone job starts only once no other job runs.\n"
     )
     assert line in log.read_text(), log.read_text()
 

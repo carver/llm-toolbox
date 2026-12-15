@@ -134,7 +134,9 @@ def none_matched(
 ) -> int:
     """Says nothing in `listed` matched, on stderr, and returns the exit status for it.
     A name that matches nothing but would match command lines with -f gets those
-    listed: a common slip is passing a command line without -f."""
+    listed: a common slip is passing a command line without -f. Where a script goes
+    by its interpreter's name (procinfo.NAMES_SCRIPTS), a name gets a line saying
+    so, since the script's own name is the other one that matches nothing."""
     print(f"{prog}: no process matches {pattern!r}", file=sys.stderr)
     if not full:
         try:
@@ -149,6 +151,12 @@ def none_matched(
             )
             for pid, cmdline in sorted(would.items()):
                 print(f"  {pid}  {shortened(cmdline, pattern, True)}", file=sys.stderr)
+        if not procinfo.NAMES_SCRIPTS:
+            print(
+                f"{prog}: on this system a script goes by its interpreter's name"
+                " (Python, bash, uv), not its own: match it with -f",
+                file=sys.stderr,
+            )
     return NONE_MATCHED
 
 

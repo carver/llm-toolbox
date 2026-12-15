@@ -12,6 +12,11 @@ ancestor. Say how many processes you mean:
                               signal none
   safekill --all -f PATTERN   signal every match
 
+Without -f the pattern is a process's exact name. On macOS a script started through
+its `#!` line goes by its interpreter's name (`Python`, `bash`, `uv`), so one name
+there covers every script that interpreter runs: --all then takes only -f, and a
+bare name is a usage error.
+
 A job started from a wrapper shell (`bash -c "... job ..."`) matches twice: the
 shell's command line holds the pattern too. The --one listing marks the job
 "(started by PID)" and suggests anchoring the pattern with ^.
@@ -32,6 +37,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import procinfo
 from procinfo import Unknown, processes
 from procmatch import UNLISTED, exactly_one, matches, none_matched, shortened, wait_gone
 
@@ -140,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
     sig = parse_signal(args.signal)
     if sig is None:
         parser.error(f"unknown signal {args.signal!r}")
+    if args.all and not args.full and not procinfo.NAMES_SCRIPTS:
+        parser.error(
+            f"--all {args.pattern} would signal every process of that name, and on"
+            " this system a script goes by its interpreter's name (Python, bash,"
+            " uv): name the command line, safekill --all -f PATTERN"
+        )
     if args.full:
         try:
             re.compile(args.pattern)

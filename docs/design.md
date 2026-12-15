@@ -2429,7 +2429,16 @@ processes there, and its parsers against text the runner printed.
   `uv run --script` one `uv`, with a child `Python`. Linux names each for the
   script. The tests assert what each system shows, and the test of a parent and
   child matched by name runs a `#!` script on Linux and a renamed copy of bash on
-  macOS.
+  macOS. One name there covers every script an interpreter runs, so `safekill --all
+  NAME` is a usage error where `procinfo.NAMES_SCRIPTS` is false, `--dry-run`
+  included, and `--all` takes only `-f` (2026-12-15): the README said to use `-f`,
+  and agents still typed the names the global instructions give as examples.
+  `--one NAME` stays, since it refuses several matches, as do `safeps NAME` and
+  `waitone NAME`, which signal nothing; a name that matches nothing gets a line
+  saying a script goes by its interpreter's name. Rejected: reading the script's
+  name out of the command line to imitate Linux, which can't tell `./job.py` from
+  `python3 job.py`, in the tool that must not guess; and refusing every match by
+  name, which breaks `safeps tmux` where nothing is signaled.
 - `ps` writes an argument's newline, tab or non-ASCII byte as an escape (`\012`,
   `M-CM-)` for `é`) and a backslash as itself, so a listing is one line per
   process, but the escapes can't be undone: the command line stays as `ps` wrote

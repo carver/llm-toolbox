@@ -14,7 +14,14 @@ from conftest import macos_only
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
-from procmatch import LISTED_CHARS, running_in, shortened, wait_gone
+from procmatch import (
+    LISTED_CHARS,
+    NONE_MATCHED,
+    none_matched,
+    running_in,
+    shortened,
+    wait_gone,
+)
 
 MAX = LISTED_CHARS + 40  # room for the ellipses and the length note
 
@@ -146,3 +153,30 @@ def test_a_wait_on_a_process_whose_state_cant_be_read_waits_while_it_exists(
 def test_an_lsof_that_fails_after_printing_some_processes_is_unknown(tmp_path) -> None:
     with pytest.raises(procinfo.Unknown):
         running_in(tmp_path)
+
+
+@pytest.mark.parametrize("names_scripts", [True, False])
+def test_no_match_by_name_says_where_a_script_goes_by_its_interpreters_name(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    names_scripts: bool,
+) -> None:
+    """As on macOS: the script's own name matches nothing there, so the hint says
+    what it is listed under. Linux, which names it for itself, says nothing more."""
+    monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", names_scripts)
+
+    assert none_matched("job.py", "safeps", False, {}) == NONE_MATCHED
+
+    error = capsys.readouterr().err
+    assert "no process matches 'job.py'" in error
+    assert ("interpreter" in error and "-f" in error) != names_scripts
+
+
+def test_no_match_with_f_has_nothing_to_add(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", False)
+
+    none_matched("job.py", "safeps", True, {})
+
+    assert "interpreter" not in capsys.readouterr().err

@@ -21,6 +21,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 LINUX = Path("/proc/self/stat").exists()
+# Whether a script started through its `#!` line is named for itself, as /proc's comm
+# has it. ps names it for its interpreter (`Python`, `bash`, `uv`), so there one name
+# covers every script that interpreter runs, and a script's own name matches nothing.
+NAMES_SCRIPTS = LINUX
 PROC = Path("/proc")
 RUNNING, STOPPED, ZOMBIE = "running", "stopped", "zombie"
 LSTART = 5  # words in ps's lstart column: Sun Dec 13 22:18:45 2026

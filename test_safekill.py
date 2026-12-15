@@ -5,6 +5,8 @@ test didn't start: a mutant of lib/procmatch.py's `matches` that matches every p
 then fails the test instead of signaling every session on the machine (#17).
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import shlex
 import shutil
@@ -161,9 +163,84 @@ def test_a_command_line_pattern_without_f_is_pointed_at_f(
 
     result = safekill(mode, f"{marker[:8]}.*{marker[-4:]}")
 
-    assert result.returncode == 1
-    assert "-f" in result.stderr and f"{proc.pid}" in result.stderr
+    # Where --all takes no name at all, its refusal points at -f too, before it
+    # lists anything.
+    refused = mode == "--all" and not procinfo.NAMES_SCRIPTS
+    assert result.returncode == (2 if refused else 1)
+    assert "-f" in result.stderr
+    assert refused or f"{proc.pid}" in result.stderr
     assert proc.poll() is None
+
+
+def in_process(*args: str) -> int:
+    """safekill's main() run in this process, where a test can patch what procinfo
+    says of the system. Only for arguments that match nothing: its signals are not
+    behind the guard here."""
+    loader = importlib.machinery.SourceFileLoader("safekill_script", str(SCRIPT))
+    module = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
+    loader.exec_module(module)
+    return module.main(list(args))
+
+
+@pytest.fixture
+def scripts_go_by_their_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on macOS, whatever this system does."""
+    monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", False)
+
+
+def test_all_by_name_is_refused_where_a_script_goes_by_its_interpreters_name(
+    scripts_go_by_their_interpreter: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """There `--all bash` would signal every bash script, so --all takes only -f.
+    The name matches nothing, so a safekill that didn't refuse exits 1."""
+    with pytest.raises(SystemExit) as stopped:
+        in_process("--all", "t" + uuid.uuid4().hex[:12])
+
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert "interpreter" in error and "--all -f" in error
+
+
+@pytest.mark.parametrize(
+    "args", [("--one", "NAME"), ("--all", "-f", "NAME"), ("--one", "-f", "NAME")]
+)
+def test_every_other_form_still_looks_where_a_script_goes_by_its_interpreters_name(
+    scripts_go_by_their_interpreter: None, args: tuple[str, ...]
+) -> None:
+    name = "t" + uuid.uuid4().hex[:12]
+
+    assert in_process(*(name if arg == "NAME" else arg for arg in args)) == 1
+
+
+def test_all_by_name_is_refused_with_dry_run_too(
+    scripts_go_by_their_interpreter: None,
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        in_process("--all", "--dry-run", "t" + uuid.uuid4().hex[:12])
+
+    assert stopped.value.code == 2
+
+
+@macos_only("a script's process goes by its interpreter's name there")
+def test_all_by_name_signals_nothing_on_macos(
+    sleepers: list[subprocess.Popen[bytes]], tmp_path: Path
+) -> None:
+    """The process has the very name asked for, and lives."""
+    name = "t" + uuid.uuid4().hex[:12]
+    program = tmp_path / name
+    shutil.copy(shutil.which("sleep"), program)
+    proc = subprocess.Popen([program, "300"])
+    sleepers.append(proc)
+    time.sleep(0.2)
+
+    result = safekill("--all", name)
+
+    assert result.returncode == 2, result.stderr
+    assert "--all -f" in result.stderr
+    assert proc.poll() is None
+    assert safekill("--one", name, "--wait", "5").returncode == 0, "the name was right"
 
 
 def test_an_invalid_regex_name_still_says_nothing_matched() -> None:
@@ -316,5 +393,5 @@ def test_several_matches_take_one_listing(ps_calls, sleepers) -> None:
 @macos_only("each ps call there is a spawn")
 def test_a_name_that_matches_nothing_takes_one_listing(ps_calls) -> None:
     """The listing that found no name is the one searched for command lines."""
-    assert safekill("--all", "t" + uuid.uuid4().hex[:12]).returncode == 1
+    assert safekill("--one", "t" + uuid.uuid4().hex[:12]).returncode == 1
     assert len(ps_calls.read_text().splitlines()) == 2, ps_calls.read_text()

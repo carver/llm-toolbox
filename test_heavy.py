@@ -127,21 +127,30 @@ def background(box):
                     pipe.close()
 
 
-@pytest.fixture
-def unpinnable(tmp_path):
-    """A heavy that runs as on a system with no CPU affinity, such as macOS: its
-    cores.pinnable says no, so it pins nothing and says so."""
-    path = tmp_path / "unpinnable-heavy"
+def unpinnable_heavy(path, machine=None):
+    """Write a heavy at path that runs as on a system with no CPU affinity, such as
+    macOS, and, given a count, on a machine of that many cores."""
+    allowed = (
+        "" if machine is None else f"cores.allowed = lambda: set(range({machine}))\n"
+    )
     path.write_text(
         f"#!{sys.executable}\n"
         "import runpy, sys\n"
         f"sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
         "import cores\n"
         "cores.pinnable = lambda: False\n"
+        f"{allowed}"
         f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')\n"
     )
     path.chmod(0o755)
     return path
+
+
+@pytest.fixture
+def unpinnable(tmp_path):
+    """A heavy that runs as on a system with no CPU affinity, such as macOS: its
+    cores.pinnable says no, so it pins nothing and says so."""
+    return unpinnable_heavy(tmp_path / "unpinnable-heavy")
 
 
 def heavy(env, *args, cwd=None, script=SCRIPT, **extra):
@@ -284,6 +293,76 @@ def test_the_head_waits_for_its_cores_to_go_quiet(box, background):
 
     assert status == 0, log.read_text()
     assert ran.exists()
+
+
+def started_or_said(job, log, text):
+    """Wait until job has ended or log holds text."""
+    wait_until(
+        lambda: job.poll() is not None or text in log.read_text(),
+        f"{text!r} or the end",
+    )
+
+
+def test_the_head_waits_while_its_cores_read_exactly_half_busy(box, background):
+    """The bar is strict: cores read at exactly QUIET_SHARE busy start nothing."""
+    tmp_path, busy, _ = box
+    set_busy(busy, str(heavyqueue.QUIET_SHARE))
+    log = tmp_path / "err"
+
+    job = background("--", "true", stderr=log)
+    started_or_said(job, log, WAITING)
+
+    assert job.poll() is None, log.read_text()
+    if cores.pinnable():
+        assert f"{cores.span(CPUS)} are 50% busy" in log.read_text()
+
+
+def test_a_few_seconds_job_waits_while_its_cores_average_exactly_its_bar(
+    box, background
+):
+    """The --few-seconds bar is strict: beside a holder, cores averaging exactly
+    HEAVY_QUICK_BUSY busy keep the job at the queue's front, for its cores and not
+    (as past the bar) for memory."""
+    tmp_path, busy, _ = box
+    command, started, release = blocker(tmp_path, "holder")
+    holder = background("--", *command)
+    wait_until(started.exists, "the holder to start")
+    set_busy(busy, "0.25")
+    log = tmp_path / "err"
+
+    quick = background("--few-seconds", "--", "true", stderr=log)
+    started_or_said(quick, log, "this --few-seconds job waits")
+    quick.kill()
+    release.touch()
+    for proc in (quick, holder):
+        finish(proc)
+
+    text = log.read_text()
+    assert "this --few-seconds job waits" in text, text
+    assert "memory" not in text, text
+    if cores.pinnable():
+        assert "averaged 25% busy over 0.1 s, not under 25%" in text, text
+
+
+def test_where_jobs_arent_pinned_a_long_job_waits_with_exactly_half_its_lane_idle(
+    box, background, tmp_path
+):
+    """On a 4-core machine the long lane is 1 core: the machine 87.5% busy leaves
+    half a core idle, exactly half the lane's worth, which starts nothing; 85% busy
+    leaves 0.6, which does."""
+    _, busy, _ = box
+    script = unpinnable_heavy(tmp_path / "unpinnable-4", machine=4)
+    set_busy(busy, "0.875")
+    log = tmp_path / "err"
+
+    job = background("--long", "--", "echo", "ran", script=script, stderr=log)
+    started_or_said(job, log, "heavy: waiting for")
+    assert job.poll() is None, log.read_text()
+    set_busy(busy, "0.85")
+    status, out, _ = finish(job)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
 
 
 def test_a_heavy_inside_a_job_runs_at_once(box):

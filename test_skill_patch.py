@@ -190,7 +190,7 @@ def test_save_refuses_a_skill_not_in_the_list(world, capsys):
     assert "THIRD_PARTY_SKILLS" in capsys.readouterr().err
 
 
-def test_apply_restores_a_patch_after_an_update_and_reports_conflicts(world, capsys):
+def test_apply_restores_a_patch_after_an_update_and_reports_unfit_ones(world, capsys):
     skill, _ = world
     original = (skill / "SKILL.md").read_text()
     (skill / "SKILL.md").write_text(original + "mine\n")
@@ -202,7 +202,9 @@ def test_apply_restores_a_patch_after_an_update_and_reports_conflicts(world, cap
 
     (skill / "SKILL.md").write_text("rewritten upstream\n")
     assert sp.main(["apply", "pr"]) == 1
-    assert "CONFLICT pr" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "PATCH NOT APPLIED pr: pr.patch doesn't fit the installed version" in out
+    assert "without your edits" in out and f"Redo them on {skill}" in out
 
 
 def test_a_new_why_on_a_patched_skill_layers_on_the_earlier_reasons(world, capsys):

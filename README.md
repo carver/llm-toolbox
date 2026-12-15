@@ -1486,7 +1486,7 @@ Known gaps:
   `~/.bash_profile` and not zsh's files: export the mail credentials it reads
   from the environment there.
 - macOS's `patch` can't reverse a patch that deletes a file. A patch in
-  `skill-patches/` that deletes one would, once applied, read as a CONFLICT to
+  `skill-patches/` that deletes one would, once applied, read as not applied to
   `install.py` (and `--update`) and `skill-patch apply`, which then exit 1, and
   skills-news would report its skill as not holding the patch. No patch there
   deletes a file today.

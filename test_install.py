@@ -656,7 +656,7 @@ def test_update_passes_every_listed_skill(third_party, monkeypatch):
         return install.subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(install.subprocess, "run", fake_run)
-    assert install.update_third_party_skills() == 0
+    assert install.update_third_party_skills()[0] == 0
     cmd = calls[0]
     assert cmd[:4] == ["npx", "-y", "skills", "update"] and "-g" in cmd
     assert cmd[-3:] == ["tdd", "retro", "find"]
@@ -668,11 +668,13 @@ def test_update_reports_failure(third_party, monkeypatch, capsys):
         "run",
         lambda cmd, **kw: install.subprocess.CompletedProcess(cmd, 1),
     )
-    assert install.update_third_party_skills() == 1
+    assert install.update_third_party_skills()[0] == 1
     assert "FAILED update" in capsys.readouterr().out
 
 
-def test_skill_patches_go_back_on_and_conflicts_count(tmp_path, monkeypatch, capsys):
+def test_skill_patches_go_back_on_and_unfit_ones_are_named(
+    tmp_path, monkeypatch, capsys
+):
     from skill_testing import make_skill
 
     tp = install.thirdparty
@@ -683,11 +685,64 @@ def test_skill_patches_go_back_on_and_conflicts_count(tmp_path, monkeypatch, cap
     make_skill(tmp_path, "installed/pr")
     tp.write_patch("pr", ["w"], tp.diff(upstream, edited)[1])
     tp.write_patch("absent", ["w"], "")
-    assert install.apply_skill_patches() == 0
+    assert install.apply_skill_patches() == []
     assert "mine" in (tmp_path / "installed/pr/SKILL.md").read_text()
     (tmp_path / "installed/pr/SKILL.md").write_text("rewritten\n")
-    assert install.apply_skill_patches() == 1
-    assert "CONFLICT pr" in capsys.readouterr().out
+    assert install.apply_skill_patches() == ["pr"]
+    assert (tmp_path / "installed/pr/SKILL.md").read_text() == "rewritten\n"
+    out = capsys.readouterr().out
+    assert "PATCH NOT APPLIED pr: pr.patch doesn't fit the installed version" in out
+    assert "CONFLICT" not in out
+
+
+@pytest.fixture
+def quiet_main_steps(monkeypatch):
+    """Every step of a full install.py run but the patches, doing nothing."""
+    for name in (
+        "prune_stale_links",
+        "link_skills",
+        "link_tools",
+        "link_guidelines",
+        "register_hooks",
+        "set_settings",
+        "set_status_line",
+        "install_third_party_skills",
+        "enable_git_hooks",
+        "install_cron",
+        "check_environment",
+    ):
+        monkeypatch.setattr(install, name, lambda **kw: 0)
+
+
+def test_unapplied_patches_are_summed_up_last(quiet_main_steps, monkeypatch, capsys):
+    monkeypatch.setattr(install, "link_skills", lambda: 1)
+
+    def update():
+        print("  skills-news report")
+        return 0, ["grilling", "tdd"]
+
+    monkeypatch.setattr(install, "update_third_party_skills", update)
+    assert install.main(["--update"]) == 1
+    out = capsys.readouterr().out
+    assert "link(s) not made" in out
+    last = out.strip().splitlines()[-1]
+    assert last.strip() == (
+        "2 skill patch(es) not applied, so these skills run without your edits: "
+        "grilling, tdd. Rerunning install.py won't change that: redo each edit on "
+        f"{install.thirdparty.INSTALLED}/NAME, then "
+        "`skill-patch save NAME -C WORKTREE` in an llm-toolbox worktree"
+    )
+
+
+def test_a_run_whose_patches_all_fit_prints_no_summary(
+    quiet_main_steps, monkeypatch, capsys
+):
+    monkeypatch.setattr(install, "apply_skill_patches", list)
+    assert install.main([]) == 0
+    assert "not applied" not in capsys.readouterr().out
+    monkeypatch.setattr(install, "apply_skill_patches", lambda: ["tdd"])
+    assert install.main([]) == 1
+    assert "1 skill patch(es) not applied" in capsys.readouterr().out
 
 
 def test_update_reports_what_it_changed_after_the_patches_go_back_on(
@@ -697,7 +752,7 @@ def test_update_reports_what_it_changed_after_the_patches_go_back_on(
     (dst / "tdd").mkdir()
     (dst / "tdd" / "SKILL.md").write_text("old\n")
     patched = []
-    monkeypatch.setattr(install, "apply_skill_patches", lambda: patched.append(1) or 0)
+    monkeypatch.setattr(install, "apply_skill_patches", lambda: patched.append(1) or [])
     seen = {}
 
     def fake_run(cmd, **kw):
@@ -712,7 +767,7 @@ def test_update_reports_what_it_changed_after_the_patches_go_back_on(
 
     monkeypatch.setattr(install.subprocess, "run", fake_run)
 
-    assert install.update_third_party_skills() == 0
+    assert install.update_third_party_skills() == (0, [])
     assert Path(seen["cmd"][0]).name == "skills-news"
     assert seen["before"] == "old\n" and seen["patched first"]
 
@@ -720,21 +775,21 @@ def test_update_reports_what_it_changed_after_the_patches_go_back_on(
 def test_a_failed_update_report_does_not_fail_the_update(
     third_party, monkeypatch, capsys
 ):
-    monkeypatch.setattr(install, "apply_skill_patches", lambda: 0)
+    monkeypatch.setattr(install, "apply_skill_patches", list)
 
     def fake_run(cmd, **kw):
         return install.subprocess.CompletedProcess(cmd, 0 if cmd[0] == "npx" else 1)
 
     monkeypatch.setattr(install.subprocess, "run", fake_run)
 
-    assert install.update_third_party_skills() == 0
+    assert install.update_third_party_skills()[0] == 0
     assert "skills-news" in capsys.readouterr().out
 
 
 def test_an_update_report_that_cannot_run_does_not_fail_the_update(
     third_party, monkeypatch, capsys
 ):
-    monkeypatch.setattr(install, "apply_skill_patches", lambda: 0)
+    monkeypatch.setattr(install, "apply_skill_patches", list)
 
     def fake_run(cmd, **kw):
         if cmd[0] != "npx":
@@ -743,7 +798,7 @@ def test_an_update_report_that_cannot_run_does_not_fail_the_update(
 
     monkeypatch.setattr(install.subprocess, "run", fake_run)
 
-    assert install.update_third_party_skills() == 0
+    assert install.update_third_party_skills()[0] == 0
     assert "skills-news" in capsys.readouterr().out
 
 

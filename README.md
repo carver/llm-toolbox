@@ -703,11 +703,12 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   look, stops it once it lets go; a wait of `$FIFO_LOCK_SECONDS` (5) for that lock
   names the process holding it, and how to continue it when it's stopped. For
   the tests, `$HEAVY_BUSY` names a file that stands in for how busy the cores
-  are (the machine's, on macOS), `$HEAVY_MEMINFO`, `$HEAVY_VMSTAT` and `$HEAVY_STAT` ones for
-  `/proc/meminfo`, `/proc/vmstat` and `/proc/stat`, `$HEAVY_SCCACHE_CPU` one
-  for sccache's server's CPU time, and `$HEAVY_CORES_USED` a run's measured
-  cores. A command that fails while the out-of-memory killer ends a process
-  hears so, and to run it again if the failure looks odd.
+  are (the machine's, on macOS), `$HEAVY_MEMINFO`, `$HEAVY_VMSTAT` and
+  `$HEAVY_STAT` ones for `/proc/meminfo`, `/proc/vmstat` and `/proc/stat`,
+  `$HEAVY_SCCACHE_CPU` one for sccache's server's CPU time, and
+  `$HEAVY_CORES_USED` a run's measured cores. A command that fails while the
+  out-of-memory killer ends a process hears so, and to run it again if the
+  failure looks odd.
 - **heavy-bench**: `heavy-bench --out DIR NAME=CMD ...` times commands against
   each other for a benchmark of minutes: each run is its own `heavy --alone`
   job, so other sessions' jobs go between runs, and the variants interleave

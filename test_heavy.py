@@ -342,7 +342,11 @@ def test_a_few_seconds_job_waits_while_its_cores_average_exactly_its_bar(
     assert "waits at the queue's front" in text, text
     assert "memory" not in text, text
     if cores.pinnable():
-        assert "averaged 25% busy over 0.1 s, not under 25%" in text, text
+        line = (
+            f"heavy: cores {cores.span(CPUS)} averaged 25% busy over 0.1 s, not under"
+            " 25%, so this --few-seconds job waits at the queue's front.\n"
+        )
+        assert line in text, text
 
 
 def test_where_jobs_arent_pinned_a_few_seconds_job_at_exactly_its_bar_says_so(

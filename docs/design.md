@@ -459,10 +459,13 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   aren't pinned to cores on this system, so no other job runs beside an --alone one.``,
   and an `--alone` job waiting for the other lane's ``heavy: waiting for the long lane's
   job, s-l's `CMD` in DIR, to end: jobs aren't pinned to cores on this system, so an
-  --alone job starts only once no other job runs.``; `heavy status` ends an unpinned
-  `--alone` holder's line with `--alone: no other job starts until it ends`. A heavy
-  inside a job still runs at once, and a `--few-seconds` job already running outside
-  the queue holds no slot, so an `--alone` job doesn't wait for it, as on Linux.
+  --alone job starts only once no other job runs.``. `heavy status` ends an unpinned
+  `--alone` holder's line with `--alone: no other job starts until it ends`, and lists
+  an unpinned `--alone` waiter `as --alone`, ending its line with the other lane's job
+  it waits for, if any: ``; it starts only after the long lane's job, s-l's `CMD` in
+  DIR, ends``. A heavy inside a job still runs at once, and a `--few-seconds` job
+  already running outside the queue holds no slot, so an `--alone` job doesn't wait for
+  it, as on Linux.
 - Free memory without `/proc/meminfo` is a cautious sum of `host_statistics64`'s
   pages, times `host_page_size`: the free count (which holds the speculative pages),
   the purgeable pages, and half of the file-backed pages (`external_page_count`) that

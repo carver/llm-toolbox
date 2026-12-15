@@ -1895,9 +1895,9 @@ def test_where_jobs_arent_pinned_an_alone_job_waits_for_the_other_lanes_job(
     box, background, unpinnable, system
 ):
     """Unpinned, the long lane's job runs on any core, an --alone job's too, so the
-    --alone job waits for it to end and says why; pinned, it starts on the cores the
-    long job leaves."""
-    tmp_path, _, _ = box
+    --alone job waits for it to end and says why, as `heavy status` does; pinned, it
+    starts on the cores the long job leaves."""
+    tmp_path, _, env = box
     if heavyqueue.split(CPUS) is None:
         pytest.skip("needs at least 4 CPUs to split")
     script = unpinnable if system == "unpinnable" else SCRIPT
@@ -1908,8 +1908,18 @@ def test_where_jobs_arent_pinned_an_alone_job_waits_for_the_other_lanes_job(
     alone = background("--alone", "--", "echo", "ran", script=script, stderr=log)
     if not pinned:
         wait_until(has_text(log, "heavy: waiting for"), "the --alone job's line")
+        shown = heavy(env, "status", script=script).stdout
         assert alone.poll() is None, log.read_text()
         release.touch()
+        waiting = next(ln for ln in shown.splitlines() if "waiting for" in ln)
+        assert re.fullmatch(
+            r"  1\. waiting for \d+m as --alone: "
+            + re.escape(
+                f"`echo ran` in {tmp_path}, s-test; it starts only after the long"
+                f" lane's job, s-l's {doing}, ends"
+            ),
+            waiting,
+        ), shown
     status, out, _ = finish(alone)
     release.touch()
     finish(holder)
@@ -1921,6 +1931,35 @@ def test_where_jobs_arent_pinned_an_alone_job_waits_for_the_other_lanes_job(
         " --alone job starts only once no other job runs.\n"
     )
     assert (line in log.read_text()) is not pinned, log.read_text()
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_status_marks_an_alone_waiter(
+    box, background, unpinnable, system
+):
+    """Unpinned, `heavy status` lists an --alone waiter as one, since it runs with no
+    other job there; pinned, the waiter's line is as any other's."""
+    tmp_path, _, env = box
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    command, started, release = blocker(tmp_path, "a")
+    a = background("--", *command, script=script, session="s-holder")
+    wait_until(started.exists, "a to start")
+    alone = background("--alone", "--", "make", "bench", script=script)
+    wait_until(lambda: len(entries(tmp_path)) == 1, "the --alone job to queue")
+
+    shown = heavy(env, "status", script=script).stdout
+    release.touch()
+    for proc in (a, alone):
+        finish(proc)
+
+    waiting = next(ln for ln in shown.splitlines() if "waiting for" in ln)
+    tag = "" if pinned else " as --alone"
+    assert re.fullmatch(
+        rf"  1\. waiting for \d+m{tag}: "
+        + re.escape(f"`make bench` in {tmp_path}, s-test"),
+        waiting,
+    ), shown
 
 
 @pytest.mark.parametrize("system", ["this", "unpinnable"])

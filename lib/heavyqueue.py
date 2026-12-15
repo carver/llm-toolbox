@@ -1437,9 +1437,19 @@ def status():
             holder, about = Holder.parse(text), fields(text)
             where = ", at the front" if about.get("front") else ""
             where += " as --few-seconds" if about.get("quick") else ""
+            alone = about.get("alone") and alone_keeps_all()
+            where += " as --alone" if alone else ""
+            found = apart_from(lane, True) if alone else None
+            after = ""
+            if found is not None:
+                other, theirs = found
+                after = (
+                    f"; it starts only after the {other} lane's job,"
+                    f" {Holder.parse(theirs).session}'s {doing(theirs)}, ends"
+                )
             lines.append(
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"
-                f" {holder.session}{usual(text)}"
+                f" {holder.session}{usual(text)}{after}"
             )
     if jobs and not cores.pinnable():
         lines.append(UNPINNED)

@@ -1461,12 +1461,12 @@ A sharer on a Mac judges the whole machine, where on Linux it judges the
 holder's cores. It starts once its usual cores, plus the larger of the
 holder's usual cores and the machine's busy cores over the last
 `$HEAVY_QUIET_SECONDS`, fit in three quarters of the machine's cores, or once
-the machine has averaged under 30% busy for `$HEAVY_SHARE_SECONDS` (90).
-An `--alone` job runs with no other heavy job,
-since the other lane's job would run on its cores: it starts once no job holds
-a place in either lane, and while it runs no job starts or shares in either
-lane, a `--few-seconds` job included. Each such job waits, and says what for,
-and `heavy status` marks the `--alone` job.
+the machine has averaged under 30% busy for `$HEAVY_SHARE_SECONDS` (90). An
+`--alone` job runs with no other heavy job, since the other lane's job would
+run on its cores: it starts once no job runs in either lane, and while it runs
+no job starts or shares in either lane, a `--few-seconds` job included. Each
+such job waits, and says what for, and `heavy status` marks an `--alone` job,
+running or waiting.
 
 macOS counts no OOM kills and `ps` gives no reaped children's CPU time, so a
 failed job never hears of the OOM killer, and the compiles of an sccache

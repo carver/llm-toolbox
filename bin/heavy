@@ -41,9 +41,10 @@ under 10.5. So the lanes behave as on Linux: a long job starts beside a normal j
 the other 9, and waits for one that started alone, on all 12. Sharing and an --alone
 job's line read the machine's cores as they are. Since the other lane's job would run
 on an --alone job's cores, an --alone job there runs with no other heavy job: it starts
-once no job holds a place in either lane, and while it runs no job starts or shares in
-either lane, a --few-seconds job included; each waits, saying so, and `heavy status`
-marks the --alone job. A Mac too small to split, or a busy one, can wait minutes.
+once no job runs in either lane, and while it runs no job starts or shares in either
+lane, a --few-seconds job included; each waits, saying so, and `heavy status` marks an
+--alone job, running or waiting. A Mac too small to split, or a busy one, can wait
+minutes.
 Free memory there is counted cautiously, since a Mac's memory also serves its owner's
 work: free and purgeable pages, and half the file-backed pages that aren't speculative.
 Commit checks join the queue on their own, through agent-commit-gate. wt-ship takes one

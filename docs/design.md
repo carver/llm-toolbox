@@ -2431,8 +2431,8 @@ processes there, and its parsers against text the runner printed.
   child matched by name runs a `#!` script on Linux and a renamed copy of bash on
   macOS. One name there covers every script an interpreter runs, so `safekill --all
   NAME` is a usage error where `procinfo.NAMES_SCRIPTS` is false, `--dry-run`
-  included, and `--all` takes only `-f` (2026-12-15): the README said to use `-f`,
-  and agents still typed the names the global instructions give as examples.
+  included, and `--all` takes only `-f` (2026-12-14): the README said to use `-f`,
+  while the global instructions give `uv` and `python3` as example names.
   `--one NAME` stays, since it refuses several matches, as do `safeps NAME` and
   `waitone NAME`, which signal nothing; a name that matches nothing gets a line
   saying a script goes by its interpreter's name. Rejected: reading the script's

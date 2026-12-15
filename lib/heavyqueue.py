@@ -299,12 +299,12 @@ class Reading(NamedTuple):
         )
 
 
-def lane_busy(cpus):
-    """How busy a lane on cpus reads over the next HEAVY_POLL seconds, for whether its
-    job may start: its cores' share where jobs are pinned; else lane_share of the
-    machine's share (HEAVY_BUSY's, in tests), since an unpinned job runs on whichever
-    cores are idle."""
-    busy = busy_now(cpus)
+def lane_busy(cpus, window=None):
+    """How busy a lane on cpus reads over window (None: the next HEAVY_POLL seconds,
+    as window_now samples them), for whether its job may start: its cores' share
+    where jobs are pinned; else lane_share of the machine's share (HEAVY_BUSY's, in
+    tests), since an unpinned job runs on whichever cores are idle."""
+    busy = busy_in(window_now() if window is None else window, cpus)
     if cores.pinnable():
         return Reading(busy, cpus)
     machine = len(watched_cores(cpus))
@@ -315,12 +315,26 @@ def lane_busy(cpus):
 def busy_now(cpus):
     """How busy cpus (as watched_cores reads them) are over the next HEAVY_POLL seconds
     (or, in tests, the share the HEAVY_BUSY file names)."""
+    return busy_in(window_now(), cpus)
+
+
+def window_now():
+    """The system's cores over the next HEAVY_POLL seconds, for busy_in: a
+    cores.Sample, which machinespeed may reuse, or in tests, after the same wait, the
+    share the HEAVY_BUSY file names."""
     poll = knob("HEAVY_POLL", 1)
     fake = os.environ.get("HEAVY_BUSY")
     if fake:
         time.sleep(poll)
         return float(Path(fake).read_text())
-    window = cores.sample(None, poll)  # which machinespeed may reuse
+    return cores.sample(None, poll)
+
+
+def busy_in(window, cpus):
+    """How busy cpus (as watched_cores reads them) were over window, from window_now:
+    a HEAVY_BUSY share stands for every core."""
+    if isinstance(window, float):
+        return window
     return cores.busy(window.before, window.after, watched_cores(cpus))
 
 
@@ -1311,6 +1325,7 @@ def status():
         found = history.usual(fields(text).get("key"))
         return "" if found is None else f", usually {found:.1f} cores"
 
+    window = window_now()  # one for every lane: each sample takes HEAVY_POLL seconds
     lines, jobs = [], 0
     for lane in LANES:
         if lane == "long" and parts is None:
@@ -1320,7 +1335,8 @@ def status():
             continue
         lane_cpus = lane_cores(lane, cpus)
         lines.append(
-            f"{lane} lane, cores {span(lane_cpus)}: {lane_busy(lane_cpus).status()}"
+            f"{lane} lane, cores {span(lane_cpus)}:"
+            f" {lane_busy(lane_cpus, window).status()}"
         )
         held = slot_text(lane)
         if held is not None:

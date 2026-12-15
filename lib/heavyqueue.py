@@ -248,11 +248,13 @@ def lane_share(busy, machine, lane):
 
 
 class Reading(NamedTuple):
-    """How busy a lane on cpus reads for whether its job may start (share), and where
-    jobs aren't pinned, the machine's idle cores and its core count behind that (None
-    where they are, and share is the lane's cores' own); with the lines that say so."""
+    """How busy a lane, by name, on cpus reads for whether its job may start (share),
+    and where jobs aren't pinned, the machine's idle cores and its core count behind
+    that (None where they are, and share is the lane's cores' own); with the lines that
+    say so."""
 
     share: float
+    lane: str
     cpus: list
     idle: float | None = None
     machine: int | None = None
@@ -261,7 +263,7 @@ class Reading(NamedTuple):
         """The idle cores a lane's job needs more than, unpinned, to pass bar."""
         return len(self.cpus) * (1 - bar)
 
-    def waiting(self, lane, quiet_for):
+    def waiting(self, quiet_for):
         """The line for a lane's head that this reading keeps from starting."""
         if self.machine is None:
             return (
@@ -271,23 +273,26 @@ class Reading(NamedTuple):
             )
         return (
             f"heavy: waiting for idle cores: {self.idle:.1f} of the machine's"
-            f" {self.machine} are idle; a {lane}-lane job ({len(self.cpus)}"
+            f" {self.machine} are idle; a {self.lane}-lane job ({len(self.cpus)}"
             f" cores) starts once more than {self.need(QUIET_SHARE):g}"
             f" stay idle for {quiet_for:g} s."
         )
 
-    def averaged(self, lane, mean, window, bar):
-        """Why a --few-seconds job on these cpus, read mean busy on average over
-        window seconds (as share is), doesn't pass bar."""
+    def averaged(self, mean, window, bar):
+        """How busy a --few-seconds job's cpus read, mean busy on average over window
+        seconds (as share is), which doesn't pass bar. Unpinned, the idle cores
+        printed are the average the bar judged, each sample capped at the lane's
+        cores, to two decimals and never above need(bar) printed with :g."""
         if self.machine is None:
             return (
                 f"cores {span(self.cpus)} averaged {mean:.0%} busy over"
                 f" {window:g} s, not under {bar:.0%}"
             )
+        idle = min(round(len(self.cpus) * (1 - mean), 2), self.need(bar))
         return (
-            f"the machine averaged {len(self.cpus) * (1 - mean):.1f} idle cores over"
-            f" {window:g} s, counting at most the {lane} lane's {len(self.cpus)},"
-            f" and a --few-seconds job needs more than {self.need(bar):g}"
+            f"the machine averaged {idle:g} of its {self.machine} cores idle over"
+            f" {window:g} s, counting at most the {self.lane} lane's"
+            f" {len(self.cpus)} a sample"
         )
 
     def status(self):
@@ -300,17 +305,17 @@ class Reading(NamedTuple):
         )
 
 
-def lane_busy(cpus):
-    """How busy a lane on cpus reads over the next HEAVY_POLL seconds, for whether its
-    job may start: its cores' share where jobs are pinned; else lane_share of the
-    machine's share (HEAVY_BUSY's, in tests), since an unpinned job runs on whichever
-    cores are idle."""
+def lane_busy(lane, cpus):
+    """How busy the lane named lane, on cpus, reads over the next HEAVY_POLL seconds,
+    for whether its job may start: its cores' share where jobs are pinned; else
+    lane_share of the machine's share (HEAVY_BUSY's, in tests), since an unpinned job
+    runs on whichever cores are idle."""
     busy = busy_now(cpus)
     if cores.pinnable():
-        return Reading(busy, cpus)
+        return Reading(busy, lane, cpus)
     machine = len(watched_cores(cpus))
     share = lane_share(busy, machine, len(cpus))
-    return Reading(share, cpus, machine * (1 - busy), machine)
+    return Reading(share, lane, cpus, machine * (1 - busy), machine)
 
 
 def busy_now(cpus):
@@ -742,14 +747,36 @@ def alone_keeps_all():
 
 # Why a job waits for, or beside, an --alone job where alone_keeps_all.
 NOT_PINNED = "jobs aren't pinned to cores on this system"
-APART_ALONE = f"{NOT_PINNED}, so an --alone job starts only once no other job runs"
-APART_OTHER = f"{NOT_PINNED}, so no other job runs beside an --alone one"
+
+
+class Apart(NamedTuple):
+    """A job in another lane that keeps one from starting or sharing (apart_from):
+    that lane, the job's slot text, and whether the one it keeps runs --alone (else
+    the job found does)."""
+
+    lane: str
+    text: str
+    alone: bool
+
+    def job(self):
+        """Whose job it is and what it runs, as `s-l's `CMD` in DIR`."""
+        return f"{Holder.parse(self.text).session}'s {doing(self.text)}"
+
+    def runs(self):
+        """That the lane runs this --alone job, and why nothing runs beside it."""
+        return f"the {self.lane} lane runs an --alone job, {self.job()}: {self.why()}"
+
+    def why(self):
+        """Why the job it keeps waits for it."""
+        if self.alone:
+            return f"{NOT_PINNED}, so an --alone job starts only once no other job runs"
+        return f"{NOT_PINNED}, so no other job runs beside an --alone one"
 
 
 def apart_from(lane, alone):
-    """Where alone_keeps_all, the (lane, slot text) of a job in another lane that
-    keeps a job in lane from starting or sharing now: any job there, for an --alone
-    one (alone), else an --alone holder; or None. Elsewhere None, reading no slot."""
+    """Where alone_keeps_all, the Apart, a job in another lane, that keeps a job in
+    lane from starting or sharing now: any job there, for an --alone one (alone), else
+    an --alone holder; or None. Elsewhere None, reading no slot."""
     if not alone_keeps_all():
         return None
     for other in LANES:
@@ -758,7 +785,7 @@ def apart_from(lane, alone):
         for name in SLOTS:
             text = slot_text(other, name)
             if text is not None and (alone or fields(text).get("alone")):
-                return other, text
+                return Apart(other, text, alone)
     return None
 
 
@@ -843,7 +870,7 @@ def turn(
             tally.probe_later()
             return
         if slot_text(lane) is not None:  # else nothing it waits on needs a word
-            note(f"heavy: {why}, so this --few-seconds job waits at the queue's front.")
+            note(f"heavy: {why}.")
     folder = lane_folder(lane)
     me = Holder.mine()
     # One line, or a command's own lines would read as the entry's fields.
@@ -1013,7 +1040,7 @@ class Lull:
         """Sample the lane's cores for a poll: how busy they were on average over the
         window, or None before a whole one. A change in the lane's cores (a long
         job's quarter taken or given back) starts the window again."""
-        self.reading = lane_busy(lane_cores(self.lane, self.cpus))
+        self.reading = lane_busy(self.lane, lane_cores(self.lane, self.cpus))
         self.watch.add(tuple(self.reading.cpus), self.reading.share)
         return self.watch.mean(self.window)
 
@@ -1025,18 +1052,33 @@ class Lull:
 
     def why_not(self, mean):
         """Why this job, its cores mean busy over the window, can't run outside the
-        queue now, or None when it can."""
+        queue now, ending with how it waits at the queue's front, or None when it
+        can."""
+        front = "this --few-seconds job waits at the queue's front"
         if fields(slot_text(self.lane) or "").get("alone"):
-            return "the lane's holder runs --alone, so nothing runs beside it"
+            return (
+                f"the lane's holder runs --alone, so nothing runs beside it, so {front}"
+            )
         found = apart_from(self.lane, False)
         if found is not None:
-            other, text = found
-            whose = Holder.parse(text).session
-            return f"the {other} lane runs {whose}'s --alone job, and {NOT_PINNED}"
+            # turn() prints this only while the lane has a holder, and none starts
+            # beside the other lane's --alone holder (Waiter.start), so it prints
+            # only when the --alone job ends and a holder starts after this read.
+            return f"{found.runs()}. This --few-seconds job waits at the queue's front"
         if mean >= self.limit:
-            return self.reading.averaged(self.lane, mean, self.window, self.limit)
+            said = self.reading.averaged(mean, self.window, self.limit)
+            if self.reading.machine is None:
+                return f"{said}, so {front}"
+            return (
+                f"{said}. This --few-seconds job waits at the queue's front: it runs"
+                f" once that average tops {self.reading.need(self.limit):g}, or takes"
+                " the lane when it heads it and more than"
+                f" {self.reading.need(QUIET_SHARE):g} cores are idle"
+            )
         short = memory_short()
-        return short and f"too little free memory to run outside the queue {short}"
+        if short is None:
+            return None
+        return f"too little free memory to run outside the queue {short}, so {front}"
 
     def quiet(self):
         """Sample one more poll: whether this job can now run outside the queue."""
@@ -1105,12 +1147,8 @@ class Bid:
             return Verdict(None, "alone", line)
         found = apart_from(self.lane, False)
         if found is not None:
-            other, text = found
-            line = (
-                f"heavy: the {other} lane runs an --alone job,"
-                f" {Holder.parse(text).session}'s {doing(text)}: {APART_OTHER}."
-            )
-            return Verdict(None, ("apart", first_line(text)), line)
+            line = f"heavy: {found.runs()}."
+            return Verdict(None, ("apart", first_line(found.text)), line)
         if seen.shared is not None:
             sharer = Holder.parse(seen.shared)
             line = (
@@ -1254,7 +1292,7 @@ class Waiter:
                     return started
                 continue
             head_since = head_since or time.monotonic()
-            reading = lane_busy(lane_cores(self.lane, self.cpus))
+            reading = lane_busy(self.lane, lane_cores(self.lane, self.cpus))
             if reading.share < QUIET_SHARE:
                 quiet_since = quiet_since or time.monotonic()
                 # A --few-seconds job runs for less than the window would cost it.
@@ -1267,7 +1305,7 @@ class Waiter:
                     waited, quiet_since = True, None  # taken first, or cores in use
                 continue
             waited, quiet_since = True, None
-            self.say("lane", "quiet", reading.waiting(self.lane, quiet_for))
+            self.say("lane", "quiet", reading.waiting(quiet_for))
             if not hinted and time.monotonic() - head_since >= stall_after:
                 note(PR_HINT)
                 hinted = True
@@ -1316,19 +1354,12 @@ class Waiter:
         found = apart_from(self.lane, self.alone)
         if found is None:
             return None
-        other, text = found
-        whose = Holder.parse(text).session
-        if self.alone:
-            line = (
-                f"heavy: waiting for the {other} lane's job, {whose}'s {doing(text)},"
-                f" to end: {APART_ALONE}."
-            )
-        else:
-            line = (
-                f"heavy: waiting for the {other} lane's --alone job, {whose}'s"
-                f" {doing(text)}, to end: {APART_OTHER}."
-            )
-        return (first_line(text), "apart"), line
+        what = "job" if found.alone else "--alone job"
+        line = (
+            f"heavy: waiting for the {found.lane} lane's {what}, {found.job()}, to"
+            f" end: {found.why()}."
+        )
+        return (first_line(found.text), "apart"), line
 
     def start(self):
         """Decide the job's cores and take the slot, under the lock both lanes share:
@@ -1390,7 +1421,8 @@ def status():
             continue
         lane_cpus = lane_cores(lane, cpus)
         lines.append(
-            f"{lane} lane, cores {span(lane_cpus)}: {lane_busy(lane_cpus).status()}"
+            f"{lane} lane, cores {span(lane_cpus)}:"
+            f" {lane_busy(lane, lane_cpus).status()}"
         )
         held = slot_text(lane)
         if held is not None:
@@ -1421,10 +1453,9 @@ def status():
             found = apart_from(lane, True) if alone else None
             after = ""
             if found is not None:
-                other, theirs = found
                 after = (
-                    f"; it starts only after the {other} lane's job,"
-                    f" {Holder.parse(theirs).session}'s {doing(theirs)}, ends"
+                    f"; it starts only after the {found.lane} lane's job,"
+                    f" {found.job()}, ends"
                 )
             lines.append(
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"

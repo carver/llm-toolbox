@@ -506,6 +506,7 @@ def test_the_systems_counters_tick_at_clk_tck():
     time in seconds means what it says."""
     tick = os.sysconf("SC_CLK_TCK")
     began, before = time.monotonic(), cores.counters(cores.snapshot())
+    # fixed sleep: the ticks are of wall time, so only time passing can make them.
     time.sleep(0.5)
     after, ended = cores.counters(cores.snapshot()), time.monotonic()
 
@@ -533,6 +534,7 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     margin = 0.5 / len(cores.counters(cores.snapshot()))
     seen = []
     for _ in range(5):
+        # fixed sleep: the idle baseline is a second of this process doing nothing.
         idle = machine_busy_while(lambda: time.sleep(1))
         spinning = machine_busy_while(
             lambda: subprocess.run([sys.executable, "-c", spin], check=True)

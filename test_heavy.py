@@ -1128,8 +1128,9 @@ def test_a_lane_as_big_as_the_machine_reads_as_busy_as_the_machine(busy):
 
 
 def test_on_12_cores_each_lane_reads_half_busy_at_its_bar():
-    """The normal lane's 9 cores start with up to 7.5 of the machine's 12 busy, the
-    long lane's 3 with up to 10.5: half each lane's worth idle."""
+    """The normal lane's 9 cores start with under 7.5 of the machine's 12 busy, the
+    long lane's 3 with under 10.5: at 7.5 and 10.5, half each lane's worth is idle,
+    which reads as the bar itself."""
     assert heavyqueue.lane_share(7.5 / 12, 12, 9) == pytest.approx(0.5)
     assert heavyqueue.lane_share(10.5 / 12, 12, 3) == pytest.approx(0.5)
     assert heavyqueue.lane_share(8 / 12, 12, 9) == pytest.approx(5 / 9)

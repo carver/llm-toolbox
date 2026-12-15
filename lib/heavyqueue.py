@@ -247,10 +247,6 @@ def lane_share(busy, machine, lane):
     return min(1.0, max(0.0, unmet))
 
 
-# How a --few-seconds job's line ends when it can't run outside the queue now.
-QUICK_WAITS = "so this --few-seconds job waits at the queue's front"
-
-
 class Reading(NamedTuple):
     """How busy a lane, by name, on cpus reads for whether its job may start (share),
     and where jobs aren't pinned, the machine's idle cores and its core count behind
@@ -751,14 +747,32 @@ def alone_keeps_all():
 
 # Why a job waits for, or beside, an --alone job where alone_keeps_all.
 NOT_PINNED = "jobs aren't pinned to cores on this system"
-APART_ALONE = f"{NOT_PINNED}, so an --alone job starts only once no other job runs"
-APART_OTHER = f"{NOT_PINNED}, so no other job runs beside an --alone one"
+
+
+class Apart(NamedTuple):
+    """A job in another lane that keeps one from starting or sharing (apart_from):
+    that lane, the job's slot text, and whether the one it keeps runs --alone (else
+    the job found does)."""
+
+    lane: str
+    text: str
+    alone: bool
+
+    def job(self):
+        """Whose job it is and what it runs, as `s-l's `CMD` in DIR`."""
+        return f"{Holder.parse(self.text).session}'s {doing(self.text)}"
+
+    def why(self):
+        """Why the job it keeps waits for it."""
+        if self.alone:
+            return f"{NOT_PINNED}, so an --alone job starts only once no other job runs"
+        return f"{NOT_PINNED}, so no other job runs beside an --alone one"
 
 
 def apart_from(lane, alone):
-    """Where alone_keeps_all, the (lane, slot text) of a job in another lane that
-    keeps a job in lane from starting or sharing now: any job there, for an --alone
-    one (alone), else an --alone holder; or None. Elsewhere None, reading no slot."""
+    """Where alone_keeps_all, the Apart, a job in another lane, that keeps a job in
+    lane from starting or sharing now: any job there, for an --alone one (alone), else
+    an --alone holder; or None. Elsewhere None, reading no slot."""
     if not alone_keeps_all():
         return None
     for other in LANES:
@@ -767,7 +781,7 @@ def apart_from(lane, alone):
         for name in SLOTS:
             text = slot_text(other, name)
             if text is not None and (alone or fields(text).get("alone")):
-                return other, text
+                return Apart(other, text, alone)
     return None
 
 
@@ -1034,34 +1048,40 @@ class Lull:
 
     def why_not(self, mean):
         """Why this job, its cores mean busy over the window, can't run outside the
-        queue now, and so waits at its front, or None when it can."""
+        queue now, ending with how it waits at the queue's front, or None when it
+        can."""
+        found = self.reason(mean)
+        if found is None:
+            return None
+        why, need = found
+        if need is None:
+            return f"{why}, so this --few-seconds job waits at the queue's front"
+        return (
+            f"{why}; this --few-seconds job waits at the queue's front and runs once"
+            f" that average comes to more than {need:g}, or once it heads the lane"
+        )
+
+    def reason(self, mean):
+        """Why this job, its cores mean busy over the window, can't run outside the
+        queue now, and the idle cores whose average it waits to top (None unless the
+        reason is that average, where jobs aren't pinned); or None when it can."""
         if fields(slot_text(self.lane) or "").get("alone"):
-            return (
-                "the lane's holder runs --alone, so nothing runs beside it,"
-                f" {QUICK_WAITS}"
-            )
+            return "the lane's holder runs --alone, so nothing runs beside it", None
         found = apart_from(self.lane, False)
         if found is not None:
-            other, text = found
-            whose = Holder.parse(text).session
+            whose = Holder.parse(found.text).session
             return (
-                f"the {other} lane runs {whose}'s --alone job, and {NOT_PINNED},"
-                f" {QUICK_WAITS}"
+                f"the {found.lane} lane runs {whose}'s --alone job, and {NOT_PINNED}",
+                None,
             )
         if mean >= self.limit:
             said = self.reading.averaged(mean, self.window, self.limit)
-            if self.reading.machine is None:
-                return f"{said}, {QUICK_WAITS}"
-            need = self.reading.need(self.limit)
-            return (
-                f"{said}; this --few-seconds job waits at the queue's front and runs"
-                f" once that average comes to more than {need:g}, or once it heads"
-                " the lane"
-            )
+            unpinned = self.reading.machine is not None
+            return said, self.reading.need(self.limit) if unpinned else None
         short = memory_short()
-        return short and (
-            f"too little free memory to run outside the queue {short}, {QUICK_WAITS}"
-        )
+        if short is None:
+            return None
+        return f"too little free memory to run outside the queue {short}", None
 
     def quiet(self):
         """Sample one more poll: whether this job can now run outside the queue."""
@@ -1130,12 +1150,11 @@ class Bid:
             return Verdict(None, "alone", line)
         found = apart_from(self.lane, False)
         if found is not None:
-            other, text = found
             line = (
-                f"heavy: the {other} lane runs an --alone job,"
-                f" {Holder.parse(text).session}'s {doing(text)}: {APART_OTHER}."
+                f"heavy: the {found.lane} lane runs an --alone job, {found.job()}:"
+                f" {found.why()}."
             )
-            return Verdict(None, ("apart", first_line(text)), line)
+            return Verdict(None, ("apart", first_line(found.text)), line)
         if seen.shared is not None:
             sharer = Holder.parse(seen.shared)
             line = (
@@ -1341,19 +1360,12 @@ class Waiter:
         found = apart_from(self.lane, self.alone)
         if found is None:
             return None
-        other, text = found
-        whose = Holder.parse(text).session
-        if self.alone:
-            line = (
-                f"heavy: waiting for the {other} lane's job, {whose}'s {doing(text)},"
-                f" to end: {APART_ALONE}."
-            )
-        else:
-            line = (
-                f"heavy: waiting for the {other} lane's --alone job, {whose}'s"
-                f" {doing(text)}, to end: {APART_OTHER}."
-            )
-        return (first_line(text), "apart"), line
+        what = "job" if found.alone else "--alone job"
+        line = (
+            f"heavy: waiting for the {found.lane} lane's {what}, {found.job()}, to"
+            f" end: {found.why()}."
+        )
+        return (first_line(found.text), "apart"), line
 
     def start(self):
         """Decide the job's cores and take the slot, under the lock both lanes share:
@@ -1447,10 +1459,9 @@ def status():
             found = apart_from(lane, True) if alone else None
             after = ""
             if found is not None:
-                other, theirs = found
                 after = (
-                    f"; it starts only after the {other} lane's job,"
-                    f" {Holder.parse(theirs).session}'s {doing(theirs)}, ends"
+                    f"; it starts only after the {found.lane} lane's job,"
+                    f" {found.job()}, ends"
                 )
             lines.append(
                 f"  {place}. waiting for {ago(holder)}{where}: {doing(text)},"

@@ -554,7 +554,7 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
     margin = 0.5 / len(cores.counters(cores.snapshot()))
     quiet = bool(os.environ.get(QUIET_MACHINE))
-    deadline = time.monotonic() + QUIET_SECONDS if quiet else 0
+    deadline = (time.monotonic() + QUIET_SECONDS) if quiet else 0
     seen = []
     while len(seen) < 5 or time.monotonic() < deadline:
         # fixed sleep: the idle baseline is a second of this process doing nothing.

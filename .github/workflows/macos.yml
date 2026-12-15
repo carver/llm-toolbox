@@ -69,12 +69,13 @@ jobs:
           which -a python3 git rg tmux gh flock timeout setsid pgrep crontab || true
       # Beside the suite's other tests the runner's 3 cores are 85 to 100% busy, and
       # the test that tells a spinning core from idle time skips there. Here it runs
-      # alone and may not skip, and fails either misordering of the source's states
-      # at any load. The runner is busy here too, a calm one about 40% and one 91 to
-      # 100% for its first 12 s, so the test tries for up to 240 s. The one held
-      # against top's share misses idle filed as busy at 85% busy or more, and a
-      # swap of idle and user at about 55 to 65%; it checks the shares' magnitude,
-      # which the first can't. -s prints what each read.
+      # alone and never skips, so it fails a source that files idle as busy when its
+      # 240 s run out, and passes one that swaps idle and user only if the machine's
+      # user time dips by half the runner for exactly the spin second, against the
+      # sleep seconds before and after. The one held against top's share misses idle
+      # filed as busy at about 85% busy or more, and a swap of idle and user at about
+      # 55 to 70%; it checks which states count as busy, which the spin, all user
+      # time, can't. -s prints what each read.
       - name: The tick source, before the suite loads the runner
         env:
           HEAVY_TEST_QUIET_MACHINE: "1"

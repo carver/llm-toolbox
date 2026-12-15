@@ -443,11 +443,10 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   (`sysctl kern.boottime`) and agent-commit-gate's parent lookup (`ps`).
 - Tests: the source's own tests run on both systems with no stand-in (every core
   named, counters never going down, `SC_CLK_TCK` ticks a second, and a child spinning
-  one core reading at least half a core busier than a second of sleep, which reads
-  under all busy: a source with its states out of order fails one or the other). So
-  do the real-heavy tests in test_heavy.py, which unset every stand-in and run
-  `heavy -- CMD`, `--few-seconds`, `--alone`, `status`, `waits --until-quiet` and a
-  waiter behind a holder. A runner that stays busy past a test's deadline can't be
+  one core reading at least half a core busier than the seconds of sleep before and
+  after it). So do the real-heavy tests in test_heavy.py, which unset every stand-in
+  and run `heavy -- CMD`, `--few-seconds`, `--alone`, `status`,
+  `waits --until-quiet` and a waiter behind a holder. A runner that stays busy past a test's deadline can't be
   made to start a job, so such a test passes only if heavy was then waiting on cores
   it read at least half busy, which means what it says only while the source's
   states are in order.
@@ -455,19 +454,26 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   runner read 85 to 100% busy over the idle second, and the first push of main
   failed on it (2026-12-15). So in the suite it skips on a machine half busy or
   more, and a misordered source can end as that same skip. macos.yml's step before
-  the suite runs it alone, where it may not skip and tries for up to 240 s. That
-  runner isn't quiet either: a calm one reads about 40% busy, and one read 91 to
-  100% busy for its first 12 s. Alone, the test fails a misordered source at any
-  load: one that swaps idle and user reads the spin as less busy than the sleep,
-  and one that files idle as busy reads both seconds all busy, which its check that
-  the calmest second read under 99% catches. That step is what checks the source's
-  order on macOS.
+  the suite runs it alone, where it never skips and tries for up to 240 s. That
+  runner isn't quiet either: the step's first sleep second read 0.39 to 0.49 busy on
+  four runs, 0.645 on run 49576168003, and 0.91 to 1.0 for the first 12 s of run
+  49560164185. There a source that files idle as busy reads every second all busy,
+  so the spin never shows and the test fails when its time runs out. One that swaps
+  idle and user reads the spin as less busy than the sleeps around it under steady
+  load. To pass, the machine's own user time would have to dip by a core and a
+  half, half the 3-core runner, for exactly the spin second, against both the second
+  before and the second after. That step is what checks the source's order on
+  macOS.
 - A macOS-only test, run in the same step, holds the share read over a run of
-  `top -l 2 -s 3` within 15 points of top's own. It misses idle filed as busy when
-  the machine is 85% busy or more, and a swap of idle and user at about 55 to 65%
-  busy, where 1-u reads like top's u+s (user, system). What it adds is a check of
-  magnitude, the scale, core count and tick unit, against top, which reads the
-  kernel's counters by itself; the spinning test can't see those.
+  `top -l 2 -s 3` within 15 points of top's own, by the median of five readings.
+  It misses idle filed as busy, which reads 1.0, when the machine is about 85% busy
+  or more. It misses a swap of idle and user, which reads 1 - u against top's u + s
+  (user, system), when the machine's busy share is within about 7 points of
+  (1 + s)/2: about 55 to 70% busy at the 22 to 29% system share the runner showed.
+  A miss needs three of the five readings there. What it adds, which the spinning
+  test can't see, is which states count as busy: a source that left out system time
+  would read u against top's u + s, 22 to 29 points apart on the runner, and the
+  spin is all user time.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

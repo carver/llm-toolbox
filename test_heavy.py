@@ -476,7 +476,8 @@ def test_status_names_the_holder_the_waiters_and_how_busy_the_cores_are(
     text = shown.stdout
     assert "s-holder" in text and "start a" in text
     assert "s-waiter" in text and "make check" in text
-    assert "busy" in text
+    # Where jobs aren't pinned, a lane's line counts the machine's idle cores.
+    assert ("busy" if cores.pinnable() else "cores idle") in text
     assert len(text.splitlines()) <= 6, text
 
 

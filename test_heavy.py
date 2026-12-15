@@ -1799,6 +1799,158 @@ def test_an_alone_head_waits_for_the_sharer_to_end(box, background, sharing):
         assert status == 0, err
 
 
+# Why a job waits for, or beside, an --alone job, where jobs aren't pinned.
+APART = "jobs aren't pinned to cores on this system, so"
+
+
+def long_holder(tmp_path, background, script, *options):
+    """A long job, run by script with options, holding its lane until released: (its
+    process, its release file, the line `doing` gives it)."""
+    command, started, release = blocker(tmp_path, "long")
+    proc = background("--long", *options, "--", *command, script=script, session="s-l")
+    wait_until(started.exists, "the long job to start")
+    return proc, release, f"`{shlex.join(command)}` in {tmp_path}"
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_an_alone_job_waits_for_the_other_lanes_job(
+    box, background, unpinnable, system
+):
+    """Unpinned, the long lane's job runs on any core, an --alone job's too, so the
+    --alone job waits for it to end and says why; pinned, it starts on the cores the
+    long job leaves."""
+    tmp_path, _, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    holder, release, doing = long_holder(tmp_path, background, script)
+    log = tmp_path / "err"
+
+    alone = background("--alone", "--", "echo", "ran", script=script, stderr=log)
+    if not pinned:
+        wait_until(has_text(log, "heavy: waiting for"), "the --alone job's line")
+        assert alone.poll() is None, log.read_text()
+        release.touch()
+    status, out, _ = finish(alone)
+    release.touch()
+    finish(holder)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
+    line = (
+        f"heavy: waiting for the long lane's job, s-l's {doing}, to end: {APART} an"
+        " --alone job starts only once no other job runs.\n"
+    )
+    assert (line in log.read_text()) is not pinned, log.read_text()
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_no_job_starts_while_an_alone_job_runs(
+    box, background, unpinnable, system
+):
+    """Unpinned, a normal job waits while a long --alone job runs, says why, and
+    `heavy status` marks the --alone job; pinned, it starts on the cores the long job
+    leaves, and status marks nothing."""
+    tmp_path, _, env = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    holder, release, doing = long_holder(tmp_path, background, script, "--alone")
+    log = tmp_path / "err"
+
+    job = background("--", "echo", "ran", script=script, stderr=log)
+    shown = None
+    if not pinned:
+        wait_until(has_text(log, "heavy: waiting for"), "the job's line")
+        shown = heavy(env, "status", script=script).stdout
+        assert job.poll() is None, log.read_text()
+        release.touch()
+    status, out, _ = finish(job)
+    release.touch()
+    finish(holder)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
+    line = (
+        f"heavy: waiting for the long lane's --alone job, s-l's {doing}, to end:"
+        f" {APART} no other job runs beside an --alone one.\n"
+    )
+    assert (line in log.read_text()) is not pinned, log.read_text()
+    if shown is not None:
+        running = next(ln for ln in shown.splitlines() if "running for" in ln)
+        assert running.endswith(", --alone: no other job starts until it ends"), shown
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_few_seconds_job_waits_while_an_alone_job_runs(
+    box, background, unpinnable, memory, system
+):
+    """Quiet cores and memory free let a --few-seconds job run outside the queue,
+    beside the long lane's --alone job where jobs are pinned (on other cores), but
+    not where they aren't: there it waits for the --alone job, and says why."""
+    tmp_path, _, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    holder, release, doing = long_holder(tmp_path, background, script, "--alone")
+    log = tmp_path / "err"
+
+    quick = background("--few-seconds", "--", "echo", "ran", script=script, stderr=log)
+    if not pinned:
+        wait_until(has_text(log, "heavy: waiting for"), "the job's line")
+        assert quick.poll() is None, log.read_text()
+        release.touch()
+    status, out, _ = finish(quick)
+    release.touch()
+    finish(holder)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
+    line = (
+        f"heavy: waiting for the long lane's --alone job, s-l's {doing}, to end:"
+        f" {APART} no other job runs beside an --alone one.\n"
+    )
+    assert log.read_text() == ("" if pinned else line), log.read_text()
+
+
+def test_where_jobs_arent_pinned_nothing_shares_while_an_alone_job_runs(
+    box, background, unpinnable, sharing
+):
+    """A pinned heavy starts a normal job beside a long --alone job; an unpinned
+    waiter that may share that lane doesn't while the --alone job runs, and does once
+    it ends. (The two heavies stand for a race: unpinned, the normal job would have
+    waited.)"""
+    tmp_path, _, _ = box
+    if not cores.pinnable():
+        pytest.skip("needs a system that pins jobs, for the normal holder")
+    alone, release, doing = long_holder(tmp_path, background, SCRIPT, "--alone")
+    holder, waiter = job_report(tmp_path, "holder"), job_report(tmp_path, "waiter")
+    h = background("--", *holder[0])
+    wait_until(holder[1].exists, "the normal holder to start")
+    log = tmp_path / "waiter.err"
+
+    w = background("--share", "--", *waiter[0], script=unpinnable, stderr=log)
+    wait_until(has_text(log, "--alone"), "the waiter to say why it doesn't share")
+    time.sleep(0.5)  # fixed sleep: past HEAVY_SHARE_SECONDS, when it would share
+    assert not waiter[1].exists(), log.read_text()
+    release.touch()
+    wait_until(waiter[1].exists, "the waiter to share once the --alone job ends")
+    holder[2].touch()
+    waiter[2].touch()
+    for proc in (alone, h, w):
+        status, _, err = finish(proc)
+        assert status == 0, err
+
+    line = (
+        f"heavy: the long lane runs an --alone job, s-l's {doing}: {APART} no other"
+        " job runs beside an --alone one.\n"
+    )
+    assert line in log.read_text(), log.read_text()
+
+
 def test_alone_inside_a_job_says_it_does_nothing(box):
     _, _, env = box
 

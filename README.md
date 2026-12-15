@@ -619,11 +619,14 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   runner (pytest-timeout, nextest's slow-timeout) or in the tests, and commit
   checks never share. A command's usual cores come from its last runs that
   exited 0, shared by every worktree of its repo. Nothing shares beside a
-  `heavy --alone` job, for timings. `heavy --few-seconds` marks seconds of work,
+  `heavy --alone` job, for timings; on macOS it also waits for both lanes to
+  empty, and no job starts in either lane while it runs. `heavy --few-seconds`
+  marks seconds of work,
   such as a few tests after an edit, on trust: when the normal lane's cores average
   under `$HEAVY_QUICK_BUSY` (0.25) busy over `$HEAVY_QUICK_SECONDS` (2) and
   4 GiB of memory are free, it runs at once outside the queue, whoever holds
-  the lane (but never beside `--alone`), first in line for the OOM killer;
+  the lane (but never beside `--alone`, in either lane on macOS), first in
+  line for the OOM killer;
   otherwise it waits at the queue's front, after earlier front entries such as
   a landing's check and ahead of every other waiter, until the
   cores go that quiet or it heads the lane, where it starts at the first quiet
@@ -1445,19 +1448,29 @@ and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Free
 memory is counted cautiously, since the Mac's memory also serves your own work:
 free and purgeable pages, and half the file-backed pages that aren't
 speculative. Since a job runs on any core, heavy reads the whole machine,
-performance and efficiency cores alike. A lane's job starts once the machine's idle cores come
-to more than half the lane's (more than three quarters for `--few-seconds`),
-so the two lanes behave as on Linux: on 12 cores a long job on 3 starts beside
-a normal job on the other 9, and waits, as there, for a normal job that
-started alone on all 12. A sharer starts as on Linux, with the machine's cores
-for the holder's: when its usual cores and the machine's load fit in three
-quarters of the machine's cores, or once those have averaged under 30% busy.
-The waiting lines and `heavy status` count idle cores. A Mac too small to split, or a busy one, can wait
-minutes: GitHub's 3-core runner, idle, sat at 32-86% busy and kept `heavy --
-true` waiting over 3 minutes. macOS
-counts no OOM kills and `ps` gives no reaped children's CPU time, so a failed
-job never hears of the OOM killer, and the compiles of an sccache server
-already running count as other work, not the job's.
+performance and efficiency cores alike. A lane's job starts once the
+machine's idle cores come to more than half the lane's (more than three
+quarters for `--few-seconds`), so the two lanes behave as on Linux: on 12
+cores a long job on 3 starts beside a normal job on the other 9, and waits, as
+there, for a normal job that started alone on all 12. The waiting lines and
+`heavy status` count idle cores. A Mac too small to split, or a busy one, can
+wait minutes: GitHub's 3-core runner, idle, sat at 32-86% busy and kept
+`heavy -- true` waiting over 3 minutes.
+
+A sharer on a Mac judges the whole machine, where on Linux it judges the
+holder's cores. It starts once its usual cores, plus the larger of the
+holder's usual cores and the machine's busy cores over the last
+`$HEAVY_QUIET_SECONDS`, fit in three quarters of the machine's cores, or once
+the machine has averaged under 30% busy for `$HEAVY_SHARE_SECONDS` (90).
+An `--alone` job runs with no other heavy job,
+since the other lane's job would run on its cores: it starts once no job holds
+a place in either lane, and while it runs no job starts or shares in either
+lane, a `--few-seconds` job included. Each such job waits, and says what for,
+and `heavy status` marks the `--alone` job.
+
+macOS counts no OOM kills and `ps` gives no reaped children's CPU time, so a
+failed job never hears of the OOM killer, and the compiles of an sccache
+server already running count as other work, not the job's.
 
 heavy's queue and wt-ship's landing flag tell a holder that ended from a live one
 by its PID and start time, which on macOS come from `ps` (`lib/procinfo.py`): one

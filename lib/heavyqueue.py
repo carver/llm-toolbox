@@ -247,12 +247,18 @@ def lane_share(busy, machine, lane):
     return min(1.0, max(0.0, unmet))
 
 
+# How a --few-seconds job's line ends when it can't run outside the queue now.
+QUICK_WAITS = "so this --few-seconds job waits at the queue's front"
+
+
 class Reading(NamedTuple):
-    """How busy a lane on cpus reads for whether its job may start (share), and where
-    jobs aren't pinned, the machine's idle cores and its core count behind that (None
-    where they are, and share is the lane's cores' own); with the lines that say so."""
+    """How busy a lane, by name, on cpus reads for whether its job may start (share),
+    and where jobs aren't pinned, the machine's idle cores and its core count behind
+    that (None where they are, and share is the lane's cores' own); with the lines that
+    say so."""
 
     share: float
+    lane: str
     cpus: list
     idle: float | None = None
     machine: int | None = None
@@ -261,7 +267,7 @@ class Reading(NamedTuple):
         """The idle cores a lane's job needs more than, unpinned, to pass bar."""
         return len(self.cpus) * (1 - bar)
 
-    def waiting(self, lane, quiet_for):
+    def waiting(self, quiet_for):
         """The line for a lane's head that this reading keeps from starting."""
         if self.machine is None:
             return (
@@ -271,23 +277,29 @@ class Reading(NamedTuple):
             )
         return (
             f"heavy: waiting for idle cores: {self.idle:.1f} of the machine's"
-            f" {self.machine} are idle; a {lane}-lane job ({len(self.cpus)}"
+            f" {self.machine} are idle; a {self.lane}-lane job ({len(self.cpus)}"
             f" cores) starts once more than {self.need(QUIET_SHARE):g}"
             f" stay idle for {quiet_for:g} s."
         )
 
-    def averaged(self, lane, mean, window, bar):
+    def averaged(self, mean, window, bar):
         """Why a --few-seconds job on these cpus, read mean busy on average over
-        window seconds (as share is), doesn't pass bar."""
+        window seconds (as share is), doesn't pass bar, and so waits at the queue's
+        front. Unpinned, the idle cores printed are the average the bar judged, each
+        sample capped at the lane's cores, to two decimals and never above the bar as
+        printed."""
         if self.machine is None:
             return (
                 f"cores {span(self.cpus)} averaged {mean:.0%} busy over"
-                f" {window:g} s, not under {bar:.0%}"
+                f" {window:g} s, not under {bar:.0%}, {QUICK_WAITS}"
             )
+        need = self.need(bar)
+        idle = min(round(len(self.cpus) * (1 - mean), 2), need)
         return (
-            f"the machine averaged {len(self.cpus) * (1 - mean):.1f} idle cores over"
-            f" {window:g} s, counting at most the {lane} lane's {len(self.cpus)},"
-            f" and a --few-seconds job needs more than {self.need(bar):g}"
+            f"the machine averaged {idle:g} of its {self.machine} cores idle over"
+            f" {window:g} s (at most {len(self.cpus)} counted a sample); a"
+            f" --few-seconds job in the {self.lane} lane needs more than {need:g},"
+            " so this one waits at the queue's front"
         )
 
     def status(self):
@@ -300,17 +312,17 @@ class Reading(NamedTuple):
         )
 
 
-def lane_busy(cpus):
-    """How busy a lane on cpus reads over the next HEAVY_POLL seconds, for whether its
-    job may start: its cores' share where jobs are pinned; else lane_share of the
-    machine's share (HEAVY_BUSY's, in tests), since an unpinned job runs on whichever
-    cores are idle."""
+def lane_busy(lane, cpus):
+    """How busy the lane named lane, on cpus, reads over the next HEAVY_POLL seconds,
+    for whether its job may start: its cores' share where jobs are pinned; else
+    lane_share of the machine's share (HEAVY_BUSY's, in tests), since an unpinned job
+    runs on whichever cores are idle."""
     busy = busy_now(cpus)
     if cores.pinnable():
-        return Reading(busy, cpus)
+        return Reading(busy, lane, cpus)
     machine = len(watched_cores(cpus))
     share = lane_share(busy, machine, len(cpus))
-    return Reading(share, cpus, machine * (1 - busy), machine)
+    return Reading(share, lane, cpus, machine * (1 - busy), machine)
 
 
 def busy_now(cpus):
@@ -843,7 +855,7 @@ def turn(
             tally.probe_later()
             return
         if slot_text(lane) is not None:  # else nothing it waits on needs a word
-            note(f"heavy: {why}, so this --few-seconds job waits at the queue's front.")
+            note(f"heavy: {why}.")
     folder = lane_folder(lane)
     me = Holder.mine()
     # One line, or a command's own lines would read as the entry's fields.
@@ -1013,7 +1025,7 @@ class Lull:
         """Sample the lane's cores for a poll: how busy they were on average over the
         window, or None before a whole one. A change in the lane's cores (a long
         job's quarter taken or given back) starts the window again."""
-        self.reading = lane_busy(lane_cores(self.lane, self.cpus))
+        self.reading = lane_busy(self.lane, lane_cores(self.lane, self.cpus))
         self.watch.add(tuple(self.reading.cpus), self.reading.share)
         return self.watch.mean(self.window)
 
@@ -1025,18 +1037,26 @@ class Lull:
 
     def why_not(self, mean):
         """Why this job, its cores mean busy over the window, can't run outside the
-        queue now, or None when it can."""
+        queue now, and so waits at its front, or None when it can."""
         if fields(slot_text(self.lane) or "").get("alone"):
-            return "the lane's holder runs --alone, so nothing runs beside it"
+            return (
+                "the lane's holder runs --alone, so nothing runs beside it,"
+                f" {QUICK_WAITS}"
+            )
         found = apart_from(self.lane, False)
         if found is not None:
             other, text = found
             whose = Holder.parse(text).session
-            return f"the {other} lane runs {whose}'s --alone job, and {NOT_PINNED}"
+            return (
+                f"the {other} lane runs {whose}'s --alone job, and {NOT_PINNED},"
+                f" {QUICK_WAITS}"
+            )
         if mean >= self.limit:
-            return self.reading.averaged(self.lane, mean, self.window, self.limit)
+            return self.reading.averaged(mean, self.window, self.limit)
         short = memory_short()
-        return short and f"too little free memory to run outside the queue {short}"
+        return short and (
+            f"too little free memory to run outside the queue {short}, {QUICK_WAITS}"
+        )
 
     def quiet(self):
         """Sample one more poll: whether this job can now run outside the queue."""
@@ -1254,7 +1274,7 @@ class Waiter:
                     return started
                 continue
             head_since = head_since or time.monotonic()
-            reading = lane_busy(lane_cores(self.lane, self.cpus))
+            reading = lane_busy(self.lane, lane_cores(self.lane, self.cpus))
             if reading.share < QUIET_SHARE:
                 quiet_since = quiet_since or time.monotonic()
                 # A --few-seconds job runs for less than the window would cost it.
@@ -1267,7 +1287,7 @@ class Waiter:
                     waited, quiet_since = True, None  # taken first, or cores in use
                 continue
             waited, quiet_since = True, None
-            self.say("lane", "quiet", reading.waiting(self.lane, quiet_for))
+            self.say("lane", "quiet", reading.waiting(quiet_for))
             if not hinted and time.monotonic() - head_since >= stall_after:
                 note(PR_HINT)
                 hinted = True
@@ -1390,7 +1410,8 @@ def status():
             continue
         lane_cpus = lane_cores(lane, cpus)
         lines.append(
-            f"{lane} lane, cores {span(lane_cpus)}: {lane_busy(lane_cpus).status()}"
+            f"{lane} lane, cores {span(lane_cpus)}:"
+            f" {lane_busy(lane, lane_cpus).status()}"
         )
         held = slot_text(lane)
         if held is not None:

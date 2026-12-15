@@ -5,7 +5,8 @@ Every test is kept away from the repository pytest was started in: `git rebase
 test's throwaway repo, or the production code under test, would inherit them and
 write to the real repository instead. `shell_and_child` starts a wrapper shell and
 its job, for the process tools' tests, and `started_child` finds a process's child
-by an argument it was started with. `wait_until` polls a condition and fails when it
+by an argument it was started with, and `copied_executable` copies a system program
+to run it under another name or path. `wait_until` polls a condition and fails when it
 times out. `wait_or_warn` polls one too but, on a busy machine only, warns instead of
 failing; it is meant for tests of heavy's queue alone.
 
@@ -22,6 +23,7 @@ that needs a repository makes its own rather than reading this one's."""
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -371,6 +373,21 @@ def wait_until(condition, what, seconds=60):
         if time.monotonic() >= deadline:
             pytest.fail(f"{what} within {seconds} s")
         time.sleep(0.05)
+
+
+def copied_executable(program: str, dest: Path) -> Path:
+    """Copies the program named `program`, found on PATH, to `dest`, ready to run. On
+    macOS it signs the copy ad hoc: macOS 26 kills a copy of an Apple-signed binary
+    with SIGKILL as soon as it runs from outside the system folders (GitHub's
+    macos-latest runner didn't, an Apple Silicon Mac on 26.7 did)."""
+    shutil.copy(shutil.which(program), dest)
+    if sys.platform == "darwin":
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", str(dest)],
+            check=True,
+            capture_output=True,
+        )
+    return dest
 
 
 def started_child(parent: int, arg: str) -> int:

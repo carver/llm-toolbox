@@ -9,7 +9,6 @@ import importlib.machinery
 import importlib.util
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -20,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import macos_only, started_child, wait_until
+from conftest import copied_executable, macos_only, started_child, wait_until
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
@@ -238,7 +237,7 @@ def test_all_by_name_signals_nothing_on_macos(
     """The process has the very name asked for, and lives."""
     name = "t" + uuid.uuid4().hex[:12]
     program = tmp_path / name
-    shutil.copy(shutil.which("sleep"), program)
+    copied_executable("sleep", program)
     proc = subprocess.Popen([program, "300"])
     sleepers.append(proc)
     wait_until(
@@ -355,7 +354,7 @@ def test_without_f_a_parent_and_child_are_marked_but_not_told_to_anchor(
         argv = [str(script)]
     else:  # macOS names it for its interpreter, so this runs a copy of bash by the name
         shell = tmp_path / name
-        shutil.copy(shutil.which("bash"), shell)
+        copied_executable("bash", shell)
         script = tmp_path / "script"
         script.write_text(
             'if [ "$1" = child ]; then sleep 300; true; else "$BASH" "$0" child; true; fi\n'

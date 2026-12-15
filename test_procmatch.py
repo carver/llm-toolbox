@@ -1,7 +1,6 @@
 """procmatch.shortened keeps a listed command line short and the match in view."""
 
 import shlex
-import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -10,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import macos_only
+from conftest import copied_executable, macos_only
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
@@ -81,7 +80,7 @@ def test_a_process_whose_executable_is_inside_is_listed(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     tree.mkdir()
     sleeper = tree / "sleep"  # coreutils may be one binary that runs by its name
-    shutil.copy(shutil.which("sleep"), sleeper)
+    copied_executable("sleep", sleeper)
     with started([str(sleeper), "30"], tmp_path) as job:
         found = running_in(tree)
     assert job.pid in found, found

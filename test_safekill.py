@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import macos_only, started_child
+from conftest import macos_only, started_child, wait_until
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import procinfo
@@ -174,8 +174,8 @@ def test_a_command_line_pattern_without_f_is_pointed_at_f(
 
 def in_process(*args: str) -> int:
     """safekill's main() run in this process, where a test can patch what procinfo
-    says of the system. Only for arguments that match nothing: its signals are not
-    behind the guard here."""
+    says of the system. It can't go through the guard there, so the fixture that
+    patches procinfo also takes its signals away."""
     loader = importlib.machinery.SourceFileLoader("safekill_script", str(SCRIPT))
     module = importlib.util.module_from_spec(
         importlib.util.spec_from_loader(loader.name, loader)
@@ -186,8 +186,16 @@ def in_process(*args: str) -> int:
 
 @pytest.fixture
 def scripts_go_by_their_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
-    """As on macOS, whatever this system does."""
+    """As on macOS, whatever this system does. For in_process's sake, a signal sent
+    while it holds fails the test before it is sent: a safekill broken into matching
+    everything would otherwise signal every session's processes."""
     monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", False)
+
+    def no_signal(target: int, sent: int) -> None:
+        pytest.fail(f"safekill sent signal {sent} to {target}")
+
+    monkeypatch.setattr(os, "kill", no_signal)
+    monkeypatch.setattr(os, "killpg", no_signal)
 
 
 def test_all_by_name_is_refused_where_a_script_goes_by_its_interpreters_name(
@@ -200,7 +208,7 @@ def test_all_by_name_is_refused_where_a_script_goes_by_its_interpreters_name(
 
     assert stopped.value.code == 2
     error = capsys.readouterr().err
-    assert "interpreter" in error and "--all -f" in error
+    assert "interpreter" in error and "safekill --all -f" in error
 
 
 @pytest.mark.parametrize(
@@ -233,14 +241,16 @@ def test_all_by_name_signals_nothing_on_macos(
     shutil.copy(shutil.which("sleep"), program)
     proc = subprocess.Popen([program, "300"])
     sleepers.append(proc)
-    time.sleep(0.2)
+    wait_until(
+        lambda: procinfo.processes().get(proc.pid, ("",))[0] == name,
+        f"{name} never showed under its own name",
+    )
 
     result = safekill("--all", name)
 
     assert result.returncode == 2, result.stderr
-    assert "--all -f" in result.stderr
+    assert "safekill --all -f" in result.stderr
     assert proc.poll() is None
-    assert safekill("--one", name, "--wait", "5").returncode == 0, "the name was right"
 
 
 def test_an_invalid_regex_name_still_says_nothing_matched() -> None:

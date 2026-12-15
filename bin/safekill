@@ -23,7 +23,8 @@ shell's command line holds the pattern too. The --one listing marks the job
 
 Exit status: 0 signaled (and, with --wait, every signaled process exited),
 1 nothing matched, 2 --one found several (listed, none signaled) or a usage
-error (unknown signal, bad pattern), 3 a signal failed or a process outlived
+error (unknown signal, bad pattern, --all with a bare name on macOS), 3 a signal
+failed or a process outlived
 --wait, 5 the processes couldn't be listed well enough to tell the caller's
 ancestors (macOS; nothing signaled). See also waitone.
 """
@@ -39,7 +40,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import procinfo
 from procinfo import Unknown, processes
-from procmatch import UNLISTED, exactly_one, matches, none_matched, shortened, wait_gone
+from procmatch import (
+    BY_INTERPRETER,
+    UNLISTED,
+    exactly_one,
+    matches,
+    none_matched,
+    shortened,
+    wait_gone,
+)
 
 FAILED = 3
 
@@ -148,9 +157,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unknown signal {args.signal!r}")
     if args.all and not args.full and not procinfo.NAMES_SCRIPTS:
         parser.error(
-            f"--all {args.pattern} would signal every process of that name, and on"
-            " this system a script goes by its interpreter's name (Python, bash,"
-            " uv): name the command line, safekill --all -f PATTERN"
+            f"--all takes only -f here: a script's process is named for"
+            f" {BY_INTERPRETER}, so {args.pattern!r} can match every script that"
+            " runs. Match the script's own command line, as in"
+            r" `safekill --all -f '^python3 job\.py'`; `safeps -f PATTERN` shows"
+            " what a pattern matches"
         )
     if args.full:
         try:

@@ -15,6 +15,8 @@ from pathlib import Path
 import procinfo
 
 NONE_MATCHED = 1
+# What a script's process is named for where procinfo.NAMES_SCRIPTS is false.
+BY_INTERPRETER = "its interpreter (Python, bash, uv)"
 SEVERAL_MATCHED = 2
 UNLISTED = 5  # the processes couldn't be listed well enough to spare the caller's
 LISTED_CHARS = 200
@@ -153,8 +155,8 @@ def none_matched(
                 print(f"  {pid}  {shortened(cmdline, pattern, True)}", file=sys.stderr)
         if not procinfo.NAMES_SCRIPTS:
             print(
-                f"{prog}: on this system a script goes by its interpreter's name"
-                " (Python, bash, uv), not its own: match it with -f",
+                f"{prog}: a script's process is named for {BY_INTERPRETER} here,"
+                " not for the script: match it with -f",
                 file=sys.stderr,
             )
     return NONE_MATCHED

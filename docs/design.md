@@ -442,8 +442,14 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
 - Tests: the source's own tests run on both systems with no stand-in (every core
   named, counters never going down, `SC_CLK_TCK` ticks a second, and a child spinning
   one core reading at least half a core busier than a second of sleep, which reads
-  under all busy: a source with its states out of order fails one or the other), and
-  so do the real-heavy tests in test_heavy.py, which unset every stand-in and run
+  under all busy: a source with its states out of order fails one or the other). The
+  spinning child needs room to show: beside the suite's other tests the 3-core runner
+  read 85 to 100% busy over the idle second, and the first push of main failed on it
+  (2026-12-15). So it skips on a machine half busy or more, macos.yml runs it alone
+  before the suite, where it can't skip and tries for 90 s, and since a misordered
+  source ends as that same skip, a macOS-only test holds the share read over a run
+  of `top -l 2` within 15 points of top's own, at any load. So
+  do the real-heavy tests in test_heavy.py, which unset every stand-in and run
   `heavy -- CMD`, `--few-seconds`, `--alone`, `status`, `waits --until-quiet` and a
   waiter behind a holder. A runner that stays busy past a test's deadline can't be
   made to start a job, so such a test passes only if heavy was then waiting on cores

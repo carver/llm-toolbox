@@ -68,13 +68,14 @@ jobs:
           sudo -n true && echo "passwordless sudo" || echo "no passwordless sudo"
           which -a python3 git rg tmux gh flock timeout setsid pgrep crontab || true
       # Beside the suite's other tests the runner's 3 cores are 85 to 100% busy, and
-      # the test that tells a spinning core from idle time skips; alone it can't.
+      # the test that tells a spinning core from idle time skips; alone it can't. -s
+      # prints the shares it read, to show how much room the runner leaves it.
       - name: The tick source, before the suite loads the runner
         env:
           HEAVY_TEST_QUIET_MACHINE: "1"
         run: |
           uv run -q --no-project --with-requirements requirements-dev.txt \
-            pytest -q -p no:cacheprovider -n0 -rfEs test_heavy.py \
+            pytest -q -p no:cacheprovider -n0 -s -rfEs test_heavy.py \
             -k test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time
       - name: Suite
         run: |

@@ -99,8 +99,8 @@ def exists(pid: int) -> bool:
         os.getpgid(pid)
     except (ProcessLookupError, OverflowError):
         return False
-    except OSError:
-        return True
+    except OSError:  # EPERM or another failure: a process may be there
+        pass
     return True
 
 
@@ -326,7 +326,7 @@ class _PsBackend:
             text = _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
         except Unknown:
             # getpgid says there is no such process, which on macOS includes a
-            # zombie, one that has ended: so the failed ps hides nothing.
+            # zombie, one that has ended. So the failed ps hides nothing.
             if not exists(pid):
                 return None
             raise

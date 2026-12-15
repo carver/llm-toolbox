@@ -325,7 +325,7 @@ time, now go through `lib/procinfo.py`.
   holder gone lets two jobs into one lane or two landings into one main tree;
   calling a dead one alive only waits. So `ps` says "no such process" only by exiting
   1 with nothing on either stream, and a failed `ps` only when getpgid fails with
-  ESRCH too (the procinfo section of this file has the rule); Apple's ps exits 0
+  ESRCH too, by the rule in this file's procinfo section. Apple's ps exits 0
   printing nothing after `Failure calling sysctl` (adv_cmds ps.c), which read as
   gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the
   same: fifo asks inside its lock, so a hung one would stall every session's queue.

@@ -27,8 +27,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.3
-      # path-refs and build-state search with rg; drive-agent's tests run tmux.
-      - run: sudo apt-get install -y -q ripgrep tmux
+      # path-refs and build-state search with rg; drive-agent's tests run tmux;
+      # paper's read web pages through pandoc and PDFs through pdftotext.
+      - run: sudo apt-get install -y -q ripgrep tmux pandoc poppler-utils
       # web-shot's tests drive a real Chromium and skip without one; the version is
       # the Playwright web-shot pins, read from its dependencies line.
       - name: Chromium for web-shot

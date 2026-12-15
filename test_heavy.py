@@ -2116,6 +2116,23 @@ def test_where_jobs_arent_pinned_a_job_that_would_start_beside_an_alone_one_does
     assert not held(tmp_path)
 
 
+def test_where_jobs_arent_pinned_a_few_seconds_job_names_the_alone_job_it_waits_for(
+    unpinned_queue,
+):
+    """A --few-seconds job doesn't run outside the queue beside another lane's --alone
+    job, and says so in the words a sharer gets. (heavy prints it only when the
+    job's own lane gained a holder as the --alone job ended.)"""
+    plant(unpinned_queue, "long", about="alone=1\n")
+
+    why = heavyqueue.Lull("normal", CPUS).why_not(0.0)
+
+    assert why == (
+        "the long lane runs an --alone job, s-other's `make` in /w: jobs aren't pinned"
+        " to cores on this system, so no other job runs beside an --alone one. This"
+        " --few-seconds job waits at the queue's front"
+    )
+
+
 def test_where_jobs_arent_pinned_a_sharer_doesnt_start_beside_an_alone_one(
     unpinned_queue,
 ):

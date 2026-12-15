@@ -36,8 +36,8 @@ jobs:
           sudo apt-get install -y -q ripgrep tmux pandoc poppler-utils \
             xvfb xdotool imagemagick x11-apps weston
       # gui-shot's tests skip when a tool is missing; this fails instead, so a renamed
-      # package can't skip them.
-      # The list must match the tools test_gui_shot.py looks for.
+      # package can't skip them. The list must match the tools test_gui_shot.py looks
+      # for.
       - name: gui-shot's tools are on PATH
         run: |
           for tool in Xvfb xdotool import xeyes weston weston-screenshooter weston-simple-shm; do

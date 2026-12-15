@@ -1439,7 +1439,8 @@ status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
 to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
 There is no speed probe, so no `--alone` line names the machine's speed.
 heavy measures a Mac through Mach, in place of `/proc`: each core's CPU ticks
-and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Since a
+and the free memory (free, file-backed and purgeable pages, the nearest to
+Linux's MemAvailable), with `getloadavg` for `heavy waits --until-quiet`. Since a
 job runs on any core, heavy reads the whole machine, performance and
 efficiency cores alike. A lane's job starts once the machine's idle cores come
 to more than half the lane's (more than three quarters for `--few-seconds`),

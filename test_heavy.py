@@ -4183,8 +4183,9 @@ def test_until_quiet_reads_the_systems_load_average_with_no_stand_in(box):
 
 @macos_only("Mach's page counts, which vm_stat prints too")
 def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(monkeypatch):
-    """Free, inactive, speculative and purgeable pages, times vm_stat's page size: what
-    the system can hand a new job without swapping."""
+    """Free, file-backed and purgeable pages, times vm_stat's page size: what the
+    system can hand a new job without compressing or swapping. vm_stat's free pages
+    leave out the speculative ones, which its file-backed count holds."""
     monkeypatch.delenv("HEAVY_MEMINFO", raising=False)
 
     found = heavyqueue.free_memory()
@@ -4193,9 +4194,9 @@ def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(monkeypatch):
     ).stdout
 
     page = int(re.search(r"page size of (\d+) bytes", text)[1])
-    counts = re.findall(r"^Pages (\w+):\s+(\d+)\.$", text, re.MULTILINE)
+    counts = re.findall(r"^([\w -]+):\s+(\d+)\.$", text, re.MULTILINE)
     pages = {name: int(count) for name, count in counts}
-    names = ("free", "inactive", "speculative", "purgeable")
+    names = ("Pages free", "File-backed pages", "Pages purgeable")
     expected = sum(pages[name] for name in names) * page
     assert found == pytest.approx(expected, rel=0.05), (found, text)
 

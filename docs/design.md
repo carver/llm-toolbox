@@ -324,10 +324,11 @@ time, now go through `lib/procinfo.py`.
   `""`, and a holder whose process can't be read is never gone. Calling a live
   holder gone lets two jobs into one lane or two landings into one main tree;
   calling a dead one alive only waits. So `ps` says "no such process" only by exiting
-  1 with nothing on either stream, and a failed `ps` only when getpgid says so too
-  (procinfo, below); Apple's ps exits 0 printing nothing after `Failure calling
-  sysctl` (adv_cmds ps.c), which read as gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
-  asks inside its lock, so a hung one would stall every session's queue.
+  1 with nothing on either stream, and a failed `ps` only when getpgid fails with
+  ESRCH too (the procinfo section of this file has the rule); Apple's ps exits 0
+  printing nothing after `Failure calling sysctl` (adv_cmds ps.c), which read as
+  gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the
+  same: fifo asks inside its lock, so a hung one would stall every session's queue.
 - A process that can't read its own start writes no holder line: one with an
   empty start reads as gone to every other process. `own_start` reads again once,
   then raises Unknown; heavy says so in one line and exits 125, wt-ship in one line
@@ -341,9 +342,10 @@ time, now go through `lib/procinfo.py`.
   (`own_start`), which left 0.8 to 1.0 a second, the holder's, about 0.4% of a
   core. The read is kept as one (pid, start) pair, cleared in a forked child: a
   pid -> start map inherited across forks would give a grandchild that got an
-  ended ancestor's pid that ancestor's start. A job's start record reuses it too. procmatch's wait (getpgid on most polls, a full status once a second)
-  wasn't needed: the brief's line for it was a tenth of a core. A macOS test
-  counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
+  ended ancestor's pid that ancestor's start. A job's start record reuses it too.
+  procmatch's wait (getpgid on most polls, a full status once a second) wasn't
+  needed: the brief's line for it was a tenth of a core. A macOS test counts the
+  `ps` calls through a logged `ps` on PATH and fails past 2 a second.
 - A slot whose holder reads as ended is cleared only while it still holds the text
   judged. Taking a slot and letting go of it don't wait for the queue's lock, so a
   holder could let go while a waiter's check ran, and another take the slot: the
@@ -2424,7 +2426,9 @@ processes there, and its parsers against text the runner printed.
   failure, which raises Unknown unless getpgid, the kernel's answer, says there is
   no such process (a zombie, too, on macOS). macOS's ps fails for a pid past its
   PID_MAX (99999): the tests' made-up pid 999999 read as a live job until this
-  fallback.
+  fallback. Only ESRCH, or a pid too large for the C type, says there is none: EPERM
+  or any other failure of getpgid counts as a process there (2026-12-15), since
+  every caller reads "none" as gone, and fifo clears a gone holder's slot.
 - The caller's ancestors come from the same listing as the processes matched, and
   a link missing from it raises: safekill, safeps and waitone then act on nothing
   and exit 5. Linux ends the walk at a failed read, as it always has. On the

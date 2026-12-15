@@ -597,6 +597,7 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
         spinning = machine_busy_while(
             lambda: subprocess.run([sys.executable, "-c", spin], check=True)
         )
+        # fixed sleep: a baseline after the spin too, so falling load can't pass for it.
         after = machine_busy_while(lambda: time.sleep(1))
         seen.append(tuple(round(x, 3) for x in (before, spinning, after)))
         if spin_showed(before, spinning, after, margin):

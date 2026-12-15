@@ -430,40 +430,86 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   3-core runner, it is s, so nothing changes there; the function is written as `s - (N -
   L)(1 - s) / L` so that holds to the bit. Sharing (`SHARE_FIT`, `SHARE_IDLE`), the
   `--alone` outside-work measure, perf promises' load share and `waits --until-quiet`
-  keep the machine's share: for a timing, the other lane's job is outside work. The
+  keep the machine's share: for a timing, work on any core is outside work. The
   lines count the machine's idle cores and say what would start the job: `heavy: waiting
   for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
-  once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `the machine averaged
-  1.2 idle cores over 2 s, counting at most the normal lane's 9, and a --few-seconds job
-  needs more than 6.75` (each sample counts at most the lane's cores, as `lane_share`
-  does, so the average printed is the one the bar judged), and in `heavy status` `normal
-  lane, cores 0-8: 1.2 of the machine's 12 cores idle; a job starts with more than 4.5
-  idle`. In the tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
+  once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `heavy: the machine
+  averaged 1.2 of its 12 cores idle over 2 s, counting at most the normal lane's 9 a
+  sample. This --few-seconds job waits at the queue's front: it runs once that average
+  tops 6.75, or takes the lane when it heads it and more than 4.5 cores are idle.`
+  (each sample capped at the lane's
+  cores, as `lane_share` caps it, so the average printed is the one the bar judged, to
+  two decimals and never above the bar as printed: at exactly the bar, one decimal read
+  6.8 against 6.75), and in `heavy status` `normal lane, cores 0-8: 1.2 of the machine's
+  12 cores idle; a job starts with more than 4.5 idle`, the machine's idle cores in
+  full. In the tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
   runs. Rejected: keeping the machine-wide bar (the lanes serialize); subtracting the
   other lane's holder's CPU time (per-job CPU through `ps` misses reaped children's
   time, and the bar would still depend on the machine's size).
-- Free memory without `/proc/meminfo` is `host_statistics64`'s free, file-backed
-  (`external_page_count`) and purgeable pages times `host_page_size`, chosen over
-  `vm_stat` because heavy asks at every poll while a waiter may share or run outside the
-  queue, and a call took 4 microseconds where `vm_stat` would be a process each time.
-  The pages it counts are macOS's counterparts of what Linux's MemAvailable counts, free
-  pages and page cache, which heavy's 4 GiB bar was set against (2026-12-15, the user's
-  choice). It is no promise that a job gets that much without compressing: macOS
-  compresses anonymous pages as soon as free pages run short, whatever the file-backed
-  count. The first port's free + inactive + purgeable counted the anonymous inactive
-  pages, which free only by compressing, and macOS's memory-pressure level (active +
-  inactive + free) overstates more. The kernel's own figure is another sum: macOS's
-  kernel, built without jetsam, gives memorystatus active + inactive + free +
-  speculative pages (`osfmk/vm/vm_page.h:1528` and `1549`). By XNU's source, the
-  speculative pages are in both the kernel's free count and the file-backed one, so they
-  are taken out once, and purgeable pages belong only to anonymous objects, so they
-  aren't among the file-backed (`lib/mach.py`'s `free_bytes` cites the lines). That
-  makes it `vm_stat`'s `Pages free` + `File-backed pages` + `Pages purgeable`. On the
-  runner it read 4514594816 bytes (4.2 GiB) against `vm_stat`'s (47694 + 227165 + 1096)
-  pages of 16384 bytes, 4521246720, read a moment later, where the old sum read
-  3570843648 (3.3 GiB) and `memory_pressure` said `System-wide memory free percentage:
-  83%` of 7 GiB. The new figure is higher there: most of the file-backed pages are
-  active, which the old sum left out. It puts the runner over the 4 GiB a sharer needs.
+- There, `--alone` means no other heavy job runs while it does, in either lane
+  (2026-12-15). Once the idle-core rule let the other lane's job start beside an
+  `--alone` job, that job ran on the `--alone` job's cores, and the timing's line said
+  "may be off; run it again" more often. Asked whether alone should mean alone there,
+  the user answered "yes, alone should plainly mean alone". So an `--alone` job starts
+  only when no job holds a slot (holder or sharer) in either lane, and while it holds
+  one no job starts or shares in either lane, a `--few-seconds` job included.
+  `heavyqueue.alone_keeps_all` decides it, by `cores.pinnable()`, in one place, and
+  `apart_from` reads the other lane's slots, which already carry `alone=1`, so no new
+  file is needed. On Linux nothing changes: the other lane's job runs on cores of its
+  own, so it starts beside an `--alone` job, and a `--few-seconds` job runs outside the
+  queue beside a long `--alone` job (on the normal lane's cores) as before; only the
+  `--alone` job's own lane is kept to it. A waiter says what it waits for in one line,
+  ``heavy: waiting for the long lane's --alone job, s-l's `CMD` in DIR, to end: jobs
+  aren't pinned to cores on this system, so no other job runs beside an --alone one.``,
+  and an `--alone` job waiting for the other lane's ``heavy: waiting for the long lane's
+  job, s-l's `CMD` in DIR, to end: jobs aren't pinned to cores on this system, so an
+  --alone job starts only once no other job runs.``. `heavy status` ends an unpinned
+  `--alone` holder's line with `--alone: no other job starts until it ends`, and lists
+  an unpinned `--alone` waiter `as --alone`, ending its line with the other lane's job
+  it waits for, if any: ``; it starts only after the long lane's job, s-l's `CMD` in
+  DIR, ends``. A heavy inside a job still runs at once, and a `--few-seconds` job
+  already running outside the queue holds no slot, so an `--alone` job doesn't wait for
+  it, as on Linux.
+- Free memory without `/proc/meminfo` is a cautious sum of `host_statistics64`'s
+  pages, times `host_page_size`: the free count (which holds the speculative pages),
+  the purgeable pages, and half of the file-backed pages (`external_page_count`) that
+  aren't speculative, `free + purgeable + (external - speculative) / 2`
+  (`mach.free_pages`). The user's reason (2026-12-15): "use the cautious rule because I
+  don't want it to interfere with the main usage, and RAM isn't isolated from daily
+  driver stuff". A Mac's memory serves whatever its owner is doing, and file-backed
+  pages include ones in active use, so only half are counted as there to take. The half
+  is a judgment, not a figure the kernel gives. The 4 GiB bar for a job beside others
+  stays. `host_statistics64` was chosen over `vm_stat` because heavy asks at every poll
+  while a waiter may share or run outside the queue, and a call took 4 microseconds
+  where `vm_stat` would be a process each time. By XNU's source, the speculative pages
+  are in both the kernel's free count and the file-backed one, so they count once, in
+  full, and purgeable pages belong only to anonymous objects, so they aren't among the
+  file-backed (`free_pages`' docstring cites the lines). No sum is a promise that a job
+  gets that much without compressing: while the inactive anonymous pages pass a
+  twentieth of the inactive target, the page-out scan takes at least two of them, to
+  compress, for each file-backed page it drops, and only them while the file cache is
+  under its minimum; the branch that would prefer file-backed pages is compiled only for
+  jetsam, which no macOS kernel config enables (`osfmk/vm/vm_pageout.c:2622`, `2646`,
+  `2680`, `2648-2677`). Two sums came before. The first port's free + inactive +
+  purgeable counted the anonymous inactive pages, which free only by compressing;
+  macOS's own figure, memorystatus's active + inactive + free + speculative pages,
+  counts them too (`osfmk/vm/vm_page.h:1528` and `1549`). Its free is the kernel's own
+  free count, `vm_page_free_count`, which leaves the speculative pages out;
+  `host_statistics64`'s free count adds them in (`osfmk/kern/host.c:818`), so heavy's
+  sum holds them through its free count, and memorystatus's names them apart. The
+  second, free, file-backed and purgeable pages in full (the counterparts of
+  what Linux's MemAvailable counts), read 4514594816 bytes (4.2 GiB) on the runner
+  against `vm_stat`'s (47694 + 227165 + 1096) pages of 16384 bytes read a moment later,
+  where the first read 3570843648 (3.3 GiB) and `memory_pressure` said `System-wide
+  memory free percentage: 83%` of 7 GiB. On another run's figures (free 65600, of them
+  speculative 17736, file-backed 229597, purgeable 1055) the cautious sum is 172585
+  pages, 2.63 GiB, where the second read 4.25 GiB and the first 3.31: under the 4 GiB
+  bar, so heavy refuses `--share` and runs no `--few-seconds` job outside the queue
+  there. On run 49598913658 the macOS test read the cautious sum as 1428045824 bytes
+  (1.33 GiB), with `vm_stat` giving free 7792, speculative 7709, purgeable 148 and
+  file-backed 151331 pages of 16384 bytes. It read them mid-suite, though, where the
+  second sum also came in under the bar (2.43 GiB), so that run doesn't show the
+  cautious sum changing a decision.
 - The load average for `heavy waits --until-quiet` is `os.getloadavg()` without
   `/proc/loadavg`.
 - Left as the code took them: the out-of-memory count (`/proc/vmstat`), which macOS

@@ -324,10 +324,11 @@ time, now go through `lib/procinfo.py`.
   `""`, and a holder whose process can't be read is never gone. Calling a live
   holder gone lets two jobs into one lane or two landings into one main tree;
   calling a dead one alive only waits. So `ps` says "no such process" only by exiting
-  1 with nothing on either stream, and a failed `ps` only when getpgid says so too
-  (procinfo, below); Apple's ps exits 0 printing nothing after `Failure calling
-  sysctl` (adv_cmds ps.c), which read as gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the same: fifo
-  asks inside its lock, so a hung one would stall every session's queue.
+  1 with nothing on either stream, and a failed `ps` only when getpgid fails with
+  ESRCH too, by the rule in this file's procinfo section. Apple's ps exits 0
+  printing nothing after `Failure calling sysctl` (adv_cmds ps.c), which read as
+  gone until review. A `ps` gets 5 s (`PS_SECONDS`), and `sysctl kern.boottime` the
+  same: fifo asks inside its lock, so a hung one would stall every session's queue.
 - A process that can't read its own start writes no holder line: one with an
   empty start reads as gone to every other process. `own_start` reads again once,
   then raises Unknown; heavy says so in one line and exits 125, wt-ship in one line
@@ -341,9 +342,10 @@ time, now go through `lib/procinfo.py`.
   (`own_start`), which left 0.8 to 1.0 a second, the holder's, about 0.4% of a
   core. The read is kept as one (pid, start) pair, cleared in a forked child: a
   pid -> start map inherited across forks would give a grandchild that got an
-  ended ancestor's pid that ancestor's start. A job's start record reuses it too. procmatch's wait (getpgid on most polls, a full status once a second)
-  wasn't needed: the brief's line for it was a tenth of a core. A macOS test
-  counts the `ps` calls through a logged `ps` on PATH and fails past 2 a second.
+  ended ancestor's pid that ancestor's start. A job's start record reuses it too.
+  procmatch's wait (getpgid on most polls, a full status once a second) wasn't
+  needed: the brief's line for it was a tenth of a core. A macOS test counts the
+  `ps` calls through a logged `ps` on PATH and fails past 2 a second.
 - A slot whose holder reads as ended is cleared only while it still holds the text
   judged. Taking a slot and letting go of it don't wait for the queue's lock, so a
   holder could let go while a waiter's check ran, and another take the slot: the
@@ -479,19 +481,37 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   (`sysctl kern.boottime`) and agent-commit-gate's parent lookup (`ps`).
 - Tests: the source's own tests run on both systems with no stand-in (every core
   named, counters never going down, `SC_CLK_TCK` ticks a second, and a child spinning
-  one core reading at least half a core busier than a second of sleep, which reads
-  under all busy: a source with its states out of order fails one or the other). The
-  spinning child needs room to show: beside the suite's other tests the 3-core runner
-  read 85 to 100% busy over the idle second, and the first push of main failed on it
-  (2026-12-15). So it skips on a machine half busy or more, macos.yml runs it alone
-  before the suite, where it can't skip and tries for 90 s, and since a misordered
-  source ends as that same skip, a macOS-only test holds the share read over a run
-  of `top -l 2` within 15 points of top's own, at any load. So
-  do the real-heavy tests in test_heavy.py, which unset every stand-in and run
-  `heavy -- CMD`, `--few-seconds`, `--alone`, `status`, `waits --until-quiet` and a
-  waiter behind a holder. A runner that stays busy past a test's deadline can't be
+  one core reading at least half a core busier than the seconds of sleep before and
+  after it). So do the real-heavy tests in test_heavy.py, which unset every stand-in
+  and run `heavy -- CMD`, `--few-seconds`, `--alone`, `status`,
+  `waits --until-quiet` and a waiter behind a holder. A runner that stays busy past a test's deadline can't be
   made to start a job, so such a test passes only if heavy was then waiting on cores
-  it read at least half busy, which the spinning child's test keeps meaningful.
+  it read at least half busy, which means what it says only while the source's
+  states are in order.
+- The spinning child needs room to show: beside the suite's other tests the 3-core
+  runner read 85 to 100% busy over the idle second, and the first push of main
+  failed on it (2026-12-15). So in the suite it skips on a machine half busy or
+  more, and a misordered source can end as that same skip. macos.yml's step before
+  the suite runs it alone, where it never skips and tries for up to 240 s. That
+  runner isn't quiet either: the step's first sleep second read 0.39 to 0.49 busy on
+  four runs, 0.645 on run 49576168003, and 0.91 to 1.0 for the first 12 s of run
+  49560164185. There a source that files idle as busy reads every second all busy,
+  so the spin never shows and the test fails when its time runs out. One that swaps
+  idle and user reads the spin as less busy than the sleeps around it under steady
+  load. To pass, the machine's own user time would have to dip by a core and a
+  half, half the 3-core runner, for exactly the spin second, against both the second
+  before and the second after. That step is what checks the source's order on
+  macOS.
+- A macOS-only test, run in the same step, holds the share read over a run of
+  `top -l 2 -s 3` within 15 points of top's own, by the median of five readings.
+  It misses idle filed as busy, which reads 1.0, when the machine is about 85% busy
+  or more. It misses a swap of idle and user, which reads 1 - u against top's u + s
+  (user, system), when the machine's busy share is within about 7 points of
+  (1 + s)/2: about 55 to 70% busy at the 22 to 29% system share the runner showed.
+  A miss needs three of the five readings there. What it adds, which the spinning
+  test can't see, is which states count as busy: a source that left out system time
+  would read u against top's u + s, 22 to 29 points apart on the runner, and the
+  spin is all user time.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 
@@ -2462,7 +2482,9 @@ processes there, and its parsers against text the runner printed.
   failure, which raises Unknown unless getpgid, the kernel's answer, says there is
   no such process (a zombie, too, on macOS). macOS's ps fails for a pid past its
   PID_MAX (99999): the tests' made-up pid 999999 read as a live job until this
-  fallback.
+  fallback. Only ESRCH, or a pid too large for the C type, says there is none: EPERM
+  or any other failure of getpgid counts as a process there (2026-12-15), since
+  every caller reads "none" as gone, and fifo clears a gone holder's slot.
 - The caller's ancestors come from the same listing as the processes matched, and
   a link missing from it raises: safekill, safeps and waitone then act on nothing
   and exit 5. Linux ends the walk at a failed read, as it always has. On the

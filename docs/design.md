@@ -2432,7 +2432,9 @@ processes there, and its parsers against text the runner printed.
   macOS. One name there covers every script an interpreter runs, so `safekill --all
   NAME` is a usage error where `procinfo.NAMES_SCRIPTS` is false, `--dry-run`
   included, and `--all` takes only `-f` (2026-12-14): the README said to use `-f`,
-  while the global instructions give `uv` and `python3` as example names.
+  while the global instructions gave `uv` and `python3` as example names. They now
+  show the anchored `-f` form for a job an interpreter runs, and name `tmux` and
+  `sccache`, which go by the same name on both systems.
   `--one NAME` stays, since it refuses several matches, as do `safeps NAME` and
   `waitone NAME`, which signal nothing; a name that matches nothing gets a line
   saying a script goes by its interpreter's name. Rejected: reading the script's

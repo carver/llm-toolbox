@@ -38,6 +38,9 @@ import procinfo
 speed_probe = linux_only(
     "heavy's speed probe (decided: heavy on macOS runs without it)"
 )
+# What a lane's head says while its cores are too busy: where jobs aren't pinned, it
+# counts the machine's idle cores instead.
+WAITING = "waiting for quiet cores" if cores.pinnable() else "waiting for idle cores"
 
 
 def set_busy(busy, share):
@@ -274,7 +277,7 @@ def test_the_head_waits_for_its_cores_to_go_quiet(box, background):
     ran, log = tmp_path / "ran", tmp_path / "err"
 
     job = background("--", "touch", str(ran), stderr=log)
-    wait_until(lambda: "waiting for quiet cores" in log.read_text(), "the busy reading")
+    wait_until(has_text(log, WAITING), "the busy reading")
     assert not ran.exists()
     set_busy(busy, "0.1")
     status, _, _ = finish(job)
@@ -855,7 +858,7 @@ def test_a_job_that_waited_still_needs_the_quiet_window(box, background):
     log = tmp_path / "err"
 
     job = background("--", "true", HEAVY_QUIET_SECONDS="0.6", stderr=log)
-    wait_until(lambda: "waiting for quiet cores" in log.read_text(), "the busy reading")
+    wait_until(has_text(log, WAITING), "the busy reading")
     quiet = time.monotonic()
     set_busy(busy, "0.1")
     status, _, _ = finish(job)
@@ -1037,6 +1040,38 @@ def test_a_command_that_cant_be_run_exits_126(box, target):
     assert target in done.stderr
 
 
+@pytest.mark.parametrize("busy", [0.0, 0.1, 0.25, 0.5, 0.7, 0.9, 1.0])
+def test_a_lane_as_big_as_the_machine_reads_as_busy_as_the_machine(busy):
+    # A machine too small to split, as GitHub's 3-core macOS runner: nothing changes.
+    assert heavyqueue.lane_share(busy, 3, 3) == busy
+    assert heavyqueue.lane_share(busy, 16, 16) == busy
+
+
+def test_on_12_cores_each_lane_reads_half_busy_at_its_bar():
+    """The normal lane's 9 cores start with up to 7.5 of the machine's 12 busy, the
+    long lane's 3 with up to 10.5: half each lane's worth idle."""
+    assert heavyqueue.lane_share(7.5 / 12, 12, 9) == pytest.approx(0.5)
+    assert heavyqueue.lane_share(10.5 / 12, 12, 3) == pytest.approx(0.5)
+    assert heavyqueue.lane_share(8 / 12, 12, 9) == pytest.approx(5 / 9)
+    assert heavyqueue.lane_share(6 / 12, 12, 9) == pytest.approx(1 / 3)
+
+
+def test_on_12_cores_a_long_job_reads_idle_beside_a_9_core_normal_job():
+    assert heavyqueue.lane_share(9 / 12, 12, 3) == 0
+
+
+@pytest.mark.parametrize("lane", [1, 3, 9, 12])
+def test_a_busy_machine_reads_wholly_busy_and_an_idle_one_wholly_idle(lane):
+    assert heavyqueue.lane_share(1.0, 12, lane) == 1
+    assert heavyqueue.lane_share(0.0, 12, lane) == 0
+
+
+@pytest.mark.parametrize("busy", [-0.5, 0.0, 0.3, 0.6, 0.95, 1.0, 1.5])
+@pytest.mark.parametrize(("machine", "lane"), [(3, 3), (4, 1), (12, 9), (16, 4)])
+def test_a_lanes_share_stays_within_0_and_1(busy, machine, lane):
+    assert 0 <= heavyqueue.lane_share(busy, machine, lane) <= 1
+
+
 @pytest.mark.parametrize("system", ["this", "unpinnable"])
 def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
     box, background, unpinnable, system
@@ -1059,77 +1094,191 @@ def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
 
 
 @pytest.mark.parametrize("system", ["this", "unpinnable"])
-def test_where_jobs_arent_pinned_status_reads_a_lanes_share_as_the_machines(
+def test_where_jobs_arent_pinned_status_counts_the_machines_idle_cores_for_a_lane(
     box, unpinnable, system
 ):
-    _, _, env = box
+    """Pinned, a lane's line gives its cores' busy share; unpinned, the machine's idle
+    cores (HEAVY_BUSY standing in for the machine's share) against the more than half
+    the lane's that a job needs to start."""
+    _, busy, env = box
     script = unpinnable if system == "unpinnable" else SCRIPT
     pinned = system == "this" and cores.pinnable()
+    set_busy(busy, "0.25")
 
     shown = heavy(env, "status", script=script)
 
     assert shown.returncode == 0, shown.stderr
     lane_line = shown.stdout.splitlines()[0]
-    assert lane_line.endswith("the machine 0% busy" if not pinned else ": 0% busy")
+    count = len(CPUS)
+    if pinned:
+        assert lane_line == f"normal lane, cores {cores.span(CPUS)}: 25% busy"
+    else:
+        assert lane_line == (
+            f"normal lane, cores {cores.span(CPUS)}: {0.75 * count:.1f} of the"
+            f" machine's {count} cores idle; a job starts with more than"
+            f" {count / 2:g}"
+        ), shown.stdout
 
 
-@pytest.mark.parametrize("system", ["this", "unpinnable"])
-def test_where_jobs_arent_pinned_a_waiter_names_the_machines_cores(
-    box, background, unpinnable, system
-):
-    """A long job's lane is the last quarter of the cores; unpinned, it waits for the
-    whole machine to go quiet, and its line says so."""
-    tmp_path, busy, _ = box
-    if heavyqueue.split(CPUS) is None:
-        pytest.skip("needs at least 4 CPUs to split")
-    script = unpinnable if system == "unpinnable" else SCRIPT
-    pinned = system == "this" and cores.pinnable()
-    set_busy(busy, "0.9")
-    log = tmp_path / "err"
-
-    job = background("--long", "--", "true", script=script, stderr=log)
-    wait_until(has_text(log, "waiting for quiet cores"), "the busy reading")
-    job.kill()
-    finish(job)
-
-    watched = heavyqueue.split(CPUS)[1] if pinned else CPUS
-    assert f"waiting for quiet cores: {cores.span(watched)} are 90% busy" in (
-        log.read_text()
-    ), log.read_text()
-
-
-@pytest.mark.parametrize("system", ["this", "unpinnable"])
-def test_where_jobs_arent_pinned_a_few_seconds_job_names_the_machines_cores(
-    box, background, unpinnable, system
-):
-    """While a long job holds its quarter, the normal lane is the rest; a
-    --few-seconds job there, unpinned, waits for the whole machine to go quiet."""
-    tmp_path, busy, _ = box
-    if heavyqueue.split(CPUS) is None:
-        pytest.skip("needs at least 4 CPUs to split")
-    script = unpinnable if system == "unpinnable" else SCRIPT
-    pinned = system == "this" and cores.pinnable()
+def holders_of_both_lanes(tmp_path, background):
+    """A long job holding its quarter and a normal job holding the rest, each running
+    until its release file appears: (the two processes, their release files)."""
     long_cmd, long_started, long_release = blocker(tmp_path, "long")
     normal_cmd, normal_started, normal_release = blocker(tmp_path, "normal")
     holders = [background("--long", "--", *long_cmd)]
     wait_until(long_started.exists, "the long job to start")
     holders.append(background("--", *normal_cmd))
     wait_until(normal_started.exists, "the normal job to start")
+    return holders, (long_release, normal_release)
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_waiter_counts_the_machines_idle_cores(
+    box, background, unpinnable, system
+):
+    """A long job's lane is the last quarter of the cores; unpinned, it waits for
+    more than half a quarter's worth of the machine's cores to be idle, and its line
+    says how many are."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    set_busy(busy, "0.95")
+    log = tmp_path / "err"
+
+    job = background("--long", "--", "true", script=script, stderr=log)
+    wait_until(has_text(log, "heavy: waiting for"), "the busy reading")
+    job.kill()
+    finish(job)
+
+    quarter = heavyqueue.split(CPUS)[1]
+    if pinned:
+        line = f"waiting for quiet cores: {cores.span(quarter)} are 95% busy"
+    else:
+        line = (
+            f"heavy: waiting for idle cores: {0.05 * len(CPUS):.1f} of the"
+            f" machine's {len(CPUS)} are idle, and the long lane's {len(quarter)}"
+            f" need more than {len(quarter) / 2:g} idle for 0.2 s.\n"
+        )
+    assert line in log.read_text(), log.read_text()
+
+
+def test_where_jobs_arent_pinned_a_long_job_starts_beside_a_busy_machine(
+    box, unpinnable
+):
+    """The machine more than half busy, but three quarters of the long lane's worth
+    of its cores idle: an unpinned long job starts."""
+    _, busy, env = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    quarter = len(heavyqueue.split(CPUS)[1])
+    machine = 1 - 0.75 * quarter / len(CPUS)
+    assert machine > heavyqueue.QUIET_SHARE
+    set_busy(busy, str(machine))
+
+    done = heavy(env, "--long", "--", "echo", "ran", script=unpinnable)
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "ran\n"
+    assert "waiting" not in done.stderr, done.stderr
+
+
+def test_where_jobs_arent_pinned_a_normal_job_waits_for_half_its_lane_idle(
+    box, background, unpinnable
+):
+    """While a long job holds its quarter, the normal lane is the rest: an unpinned
+    normal job waits while fewer than half its lane's cores are idle, then starts
+    once more than half are, the machine still more than half busy."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    long_cmd, long_started, long_release = blocker(tmp_path, "long")
+    holder = background("--long", "--", *long_cmd)
+    wait_until(long_started.exists, "the long job to start")
+    rest = len(heavyqueue.split(CPUS)[0])
+    set_busy(busy, str(1 - 0.45 * rest / len(CPUS)))
+    log = tmp_path / "err"
+
+    job = background("--", "echo", "ran", script=unpinnable, stderr=log)
+    wait_until(has_text(log, "waiting for idle cores"), "the busy reading")
+    assert job.poll() is None
+    machine = 1 - 0.55 * rest / len(CPUS)
+    assert machine > heavyqueue.QUIET_SHARE
+    set_busy(busy, str(machine))
+    status, out, _ = finish(job)
+    long_release.touch()
+    finish(holder)
+
+    assert status == 0, log.read_text()
+    assert out == "ran\n"
+    assert (
+        f"and the normal lane's {rest} need more than {rest / 2:g} idle"
+        in log.read_text()
+    ), log.read_text()
+
+
+@pytest.mark.parametrize("system", ["this", "unpinnable"])
+def test_where_jobs_arent_pinned_a_few_seconds_job_counts_the_machines_idle_cores(
+    box, background, unpinnable, system
+):
+    """While a long job holds its quarter, the normal lane is the rest; a
+    --few-seconds job there, unpinned, waits at the front while no more than three
+    quarters of its lane's worth of the machine's cores are idle, and says so."""
+    tmp_path, busy, _ = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    script = unpinnable if system == "unpinnable" else SCRIPT
+    pinned = system == "this" and cores.pinnable()
+    holders, releases = holders_of_both_lanes(tmp_path, background)
     set_busy(busy, "0.9")
     log = tmp_path / "err"
 
     quick = background("--few-seconds", "--", "true", script=script, stderr=log)
     wait_until(has_text(log, "averaged"), "the few-seconds job's reading")
     quick.kill()
-    long_release.touch()
-    normal_release.touch()
+    for release in releases:
+        release.touch()
     for proc in (quick, *holders):
         finish(proc)
 
-    watched = heavyqueue.split(CPUS)[0] if pinned else CPUS
-    assert f"heavy: cores {cores.span(watched)} averaged 90% busy over" in (
-        log.read_text()
-    ), log.read_text()
+    rest = heavyqueue.split(CPUS)[0]
+    if pinned:
+        line = f"heavy: cores {cores.span(rest)} averaged 90% busy over"
+    else:
+        line = (
+            f"heavy: idle cores, counted up to the normal lane's {len(rest)},"
+            f" averaged {0.1 * len(CPUS):.1f} over 0.1 s, not more than"
+            f" {0.75 * len(rest):g}, so this --few-seconds job waits"
+        )
+    assert line in log.read_text(), log.read_text()
+
+
+def test_where_jobs_arent_pinned_a_few_seconds_job_runs_beside_a_busy_machine(
+    box, background, unpinnable
+):
+    """The machine more than a quarter busy, but more than three quarters of the
+    normal lane's worth of its cores idle, and memory free: an unpinned
+    --few-seconds job runs outside the queue while both lanes' holders run."""
+    tmp_path, busy, env = box
+    if heavyqueue.split(CPUS) is None:
+        pytest.skip("needs at least 4 CPUs to split")
+    meminfo(tmp_path / "meminfo", 16)
+    holders, releases = holders_of_both_lanes(tmp_path, background)
+    rest = len(heavyqueue.split(CPUS)[0])
+    machine = 1 - 0.8 * rest / len(CPUS)
+    assert machine > 0.25
+    set_busy(busy, str(machine))
+
+    done = heavy(env, "--few-seconds", "--", "echo", "ran", script=unpinnable)
+    for release in releases:
+        release.touch()
+    for proc in holders:
+        finish(proc)
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "ran\n"
+    assert "waits" not in done.stderr, done.stderr
 
 
 def test_status_with_no_job_says_nothing_of_pinning(box, unpinnable):
@@ -2724,7 +2873,7 @@ def test_a_quick_job_never_hears_the_pr_hint(box, background, memory):
     log = tmp_path / "err"
 
     q = background("--few-seconds", "--", "true", HEAVY_STALL_SECONDS="0.2", stderr=log)
-    wait_until(has_text(log, "waiting for quiet cores"), "the busy reading")
+    wait_until(has_text(log, WAITING), "the busy reading")
     # fixed sleep: past HEAVY_STALL_SECONDS, when a plain head hears the hint
     time.sleep(0.5)
     set_busy(busy, "0.1")
@@ -4205,12 +4354,23 @@ def measuring(box):
 
 def waits_on_busy_cores(job, log):
     """Check that heavy, past a deadline, still runs and waits on cores it said were
-    at least half busy: a reading under half would have started its job. A source
-    that read idle time as busy would pass this too; the source's own test of a
-    spinning child against idle time (above) guards against that."""
+    at least half busy (where jobs aren't pinned, that it said the machine left at most
+    half the lane's worth of cores idle): a reading under half would have started its
+    job. A source that read idle time as busy would pass this too; the source's own
+    test of a spinning child against idle time (above) guards against that."""
     assert job.poll() is None, log.read_text()
-    shares = re.findall(r"are (\d+)% busy", log.read_text())
-    assert shares and all(50 <= int(share) <= 100 for share in shares), log.read_text()
+    text = log.read_text()
+    # A lane's share, as the bar reads it: unpinned, need is half the lane's cores.
+    shares = [int(share) / 100 for share in re.findall(r"are (\d+)% busy", text)]
+    shares += [
+        1 - float(idle) / (2 * float(need))
+        for idle, need in re.findall(
+            r"(\S+) of the machine's \d+ are idle, and the \w+ lane's \d+ need more"
+            r" than (\S+) idle",
+            text,
+        )
+    ]
+    assert shares and all(0.5 <= share <= 1 for share in shares), text
 
 
 def ran_or_waits_on_busy_cores(job, log, what):
@@ -4237,7 +4397,7 @@ def test_with_no_stand_in_heavy_runs_a_command_and_says_nothing_more(
     if done is not None:
         assert done == (0, "ran\n"), log.read_text()
         lines = log.read_text().splitlines()
-        assert all("waiting for quiet cores" in line for line in lines), lines
+        assert all(WAITING in line for line in lines), lines
 
 
 def test_with_no_stand_in_a_few_seconds_job_runs(measuring, background):
@@ -4278,8 +4438,16 @@ def test_with_no_stand_in_status_reads_how_busy_each_lane_is(measuring):
 
     assert shown.returncode == 0, shown.stderr
     first = shown.stdout.splitlines()[0]
-    share = re.fullmatch(r"normal lane, cores \S+: (?:the machine )?(\d+)% busy", first)
-    assert share and 0 <= int(share[1]) <= 100, shown.stdout
+    if cores.pinnable():
+        share = re.fullmatch(r"normal lane, cores \S+: (\d+)% busy", first)
+        assert share and 0 <= int(share[1]) <= 100, shown.stdout
+    else:
+        idle = re.fullmatch(
+            r"normal lane, cores \S+: ([\d.]+) of the machine's (\d+) cores idle;"
+            r" a job starts with more than [\d.]+",
+            first,
+        )
+        assert idle and 0 <= float(idle[1]) <= int(idle[2]), shown.stdout
 
 
 def test_with_no_stand_in_an_alone_job_reads_its_cores_outside_work(measuring):

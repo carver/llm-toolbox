@@ -369,9 +369,9 @@ def test_where_jobs_arent_pinned_a_few_seconds_job_at_exactly_its_bar_says_so(
 
     assert (
         "heavy: the machine averaged 6.75 of its 12 cores idle over 0.1 s, counting at"
-        " most the normal lane's 9 a sample; this --few-seconds job waits at the"
-        " queue's front and runs once that average comes to more than 6.75, or once"
-        " it heads the lane.\n"
+        " most the normal lane's 9 a sample. This --few-seconds job waits at the"
+        " queue's front: it runs once that average tops 6.75, or takes the lane when"
+        " it heads it and more than 4.5 cores are idle.\n"
     ) in log.read_text(), log.read_text()
 
 
@@ -1403,9 +1403,9 @@ def test_where_jobs_arent_pinned_a_few_seconds_job_counts_the_machines_idle_core
         line = (
             f"heavy: the machine averaged {0.1 * len(CPUS):g} of its {len(CPUS)}"
             f" cores idle over 0.1 s, counting at most the normal lane's {len(rest)}"
-            " a sample; this --few-seconds job waits at the queue's front and runs"
-            f" once that average comes to more than {0.75 * len(rest):g}, or once it"
-            " heads the lane.\n"
+            " a sample. This --few-seconds job waits at the queue's front: it runs"
+            f" once that average tops {0.75 * len(rest):g}, or takes the lane when it"
+            f" heads it and more than {0.5 * len(rest):g} cores are idle.\n"
         )
     assert line in log.read_text(), log.read_text()
 

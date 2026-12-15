@@ -433,8 +433,9 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
   once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `heavy: the machine
   averaged 1.2 of its 12 cores idle over 2 s, counting at most the normal lane's 9 a
-  sample; this --few-seconds job waits at the queue's front and runs once that average
-  comes to more than 6.75, or once it heads the lane.` (each sample capped at the lane's
+  sample. This --few-seconds job waits at the queue's front: it runs once that average
+  tops 6.75, or takes the lane when it heads it and more than 4.5 cores are idle.`
+  (each sample capped at the lane's
   cores, as `lane_share` caps it, so the average printed is the one the bar judged, to
   two decimals and never above the bar as printed: at exactly the bar, one decimal read
   6.8 against 6.75), and in `heavy status` `normal lane, cores 0-8: 1.2 of the machine's

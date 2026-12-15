@@ -1057,8 +1057,9 @@ class Lull:
         if need is None:
             return f"{why}, so this --few-seconds job waits at the queue's front"
         return (
-            f"{why}; this --few-seconds job waits at the queue's front and runs once"
-            f" that average comes to more than {need:g}, or once it heads the lane"
+            f"{why}. This --few-seconds job waits at the queue's front: it runs once"
+            f" that average tops {need:g}, or takes the lane when it heads it and more"
+            f" than {self.reading.need(QUIET_SHARE):g} cores are idle"
         )
 
     def reason(self, mean):

@@ -621,16 +621,15 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   exited 0, shared by every worktree of its repo. Nothing shares beside a
   `heavy --alone` job, for timings; on macOS it also waits for both lanes to
   empty, and no job starts in either lane while it runs. `heavy --few-seconds`
-  marks seconds of work,
-  such as a few tests after an edit, on trust: when the normal lane's cores average
-  under `$HEAVY_QUICK_BUSY` (0.25) busy over `$HEAVY_QUICK_SECONDS` (2) and
-  4 GiB of memory are free, it runs at once outside the queue, whoever holds
-  the lane (but never beside `--alone`, in either lane on macOS), first in
-  line for the OOM killer;
-  otherwise it waits at the queue's front, after earlier front entries such as
-  a landing's check and ahead of every other waiter, until the
-  cores go that quiet or it heads the lane, where it starts at the first quiet
-  sample. One still running after `$HEAVY_QUICK_MAX` seconds (60, and at most
+  marks seconds of work, such as a few tests after an edit, on trust: when the
+  normal lane's cores average under `$HEAVY_QUICK_BUSY` (0.25) busy over
+  `$HEAVY_QUICK_SECONDS` (2) and 4 GiB of memory are free, it runs at once
+  outside the queue, whoever holds the lane (but never beside `--alone`, in
+  either lane on macOS), first in line for the OOM killer; otherwise it waits
+  at the queue's front, after earlier front entries such as a landing's check
+  and ahead of every other waiter, until the cores go that quiet or it heads
+  the lane, where it starts at the first quiet sample.
+  One still running after `$HEAVY_QUICK_MAX` seconds (60, and at most
   60; such a job usually takes 10 s or less) is stopped, its process group
   sent SIGTERM and then SIGKILL after `$HEAVY_GRACE` seconds, and told to run
   as `bgrun -o LOG -- heavy -- CMD`; heavy exits 124. It goes with none of `--long`,

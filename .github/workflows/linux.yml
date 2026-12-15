@@ -28,14 +28,41 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.3
       # path-refs and build-state search with rg; drive-agent's tests run tmux;
-      # paper's read web pages through pandoc and PDFs through pdftotext.
-      - run: sudo apt-get install -y -q ripgrep tmux pandoc poppler-utils
+      # paper's read web pages through pandoc and PDFs through pdftotext; gui-shot's
+      # drive Xvfb, xdotool, ImageMagick's import and xeyes (x11-apps), and weston
+      # with its screenshooter and simple-shm client.
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ripgrep tmux pandoc poppler-utils \
+            xvfb xdotool imagemagick x11-apps weston
+      # gui-shot's tests skip when a tool is missing; this fails instead, so a renamed
+      # package can't skip them.
+      - name: gui-shot's tools are on PATH
+        run: |
+          for tool in Xvfb xdotool import xeyes weston weston-screenshooter weston-simple-shm; do
+            command -v "$tool" || { echo "missing: $tool"; exit 1; }
+          done
       # web-shot's tests drive a real Chromium and skip without one; the version is
       # the Playwright web-shot pins, read from its dependencies line.
       - name: Chromium for web-shot
         run: |
           playwright=$(grep '^# dependencies' bin/web-shot | grep -o 'playwright==[0-9.]*')
           uv run -q --no-project --with "$playwright" playwright install --with-deps chromium
+      # Those tests skip when web-shot finds no Chromium in Playwright's cache; this
+      # fails instead, so a change of the cache's layout can't skip them all.
+      - name: web-shot finds the cached Chromium
+        run: |
+          uv run -q --no-project python - <<'EOF'
+          import importlib.machinery, importlib.util
+          loader = importlib.machinery.SourceFileLoader("web_shot", "bin/web-shot")
+          web_shot = importlib.util.module_from_spec(
+              importlib.util.spec_from_loader("web_shot", loader)
+          )
+          loader.exec_module(web_shot)
+          found = web_shot.cached_chromium()
+          print(found)
+          raise SystemExit(0 if found else "web-shot found no Chromium in Playwright's cache")
+          EOF
       - name: Platform
         run: |
           uname -a

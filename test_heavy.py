@@ -4265,9 +4265,8 @@ def test_until_quiet_reads_the_systems_load_average_with_no_stand_in(box):
 
 @macos_only("Mach's page counts, which vm_stat prints too")
 def test_free_memory_with_no_stand_in_is_what_vm_stat_counts_free(monkeypatch):
-    """Free, file-backed and purgeable pages, times vm_stat's page size: what the
-    system can hand a new job without compressing or swapping. vm_stat's free pages
-    leave out the speculative ones, which its file-backed count holds."""
+    """Free, file-backed and purgeable pages, times vm_stat's page size. vm_stat's
+    free pages leave out the speculative ones, which its file-backed count holds."""
     monkeypatch.delenv("HEAVY_MEMINFO", raising=False)
 
     found = heavyqueue.free_memory()

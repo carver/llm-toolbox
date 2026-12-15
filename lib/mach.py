@@ -82,11 +82,14 @@ def cpu_ticks():
 
 
 def free_bytes():
-    """The memory a new process can have without compressing or swapping anything, in
-    bytes, the nearest to Linux's MemAvailable: free, file-backed and purgeable pages
-    (host_statistics64), times the kernel's page size (host_page_size), which vm_stat
-    prints too. Inactive pages are left out, since the anonymous ones among them free
-    only by compressing.
+    """Free memory in bytes: free, file-backed and purgeable pages (host_statistics64),
+    times the kernel's page size (host_page_size), which vm_stat prints too. These are
+    macOS's counterparts of what Linux's MemAvailable counts, free pages and page
+    cache, which heavy's SHARE_MEMORY bar was set against. Inactive pages are left
+    out, since the anonymous ones among them free only by compressing. The sum is no
+    promise that a new process gets that much without compressing: macOS compresses
+    anonymous pages as soon as free pages run short, however many file-backed pages it
+    could drop instead.
 
     Each page counts once, by XNU's source (apple-oss-distributions/xnu at f6217f8):
     the speculative pages are in both the free count and the file-backed one
@@ -98,10 +101,11 @@ def free_bytes():
     vm_memory_entry.c:343 and 380, and at vm_map.c:12864 a copy that
     vm_object_copy_slowly allocates, vm_object.c:3309), whose template is internal
     (vm_object.c:304), and vm_object_purgable_control refuses one that isn't
-    purgeable already (vm_object.c:5981). What's left, the kernel's own free count
-    plus file-backed plus
-    purgeable, is the sum its memorystatus takes for available pages where it has no
-    compressor (osfmk/vm/vm_page.h:1533-1538)."""
+    purgeable already (vm_object.c:5981).
+
+    The kernel's own figure is another sum: macOS's kernel, built without jetsam
+    (config/MASTER.arm64.MacOSX, MASTER.x86_64), gives memorystatus active, inactive,
+    free and speculative pages (osfmk/vm/vm_page.h:1528 and 1549)."""
     lib, host, _ = _host()
     stats, words = (
         (natural_t * HOST_VM_INFO64_REV1_COUNT)(),

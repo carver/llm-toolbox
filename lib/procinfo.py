@@ -88,15 +88,19 @@ def exists(pid: int) -> bool:
     ps. A zombie exists on Linux, not on macOS, whose getpgid skips zombies; a caller
     that must tell asks status(). Asked with getpgid rather than `kill -0`, which a
     test's signal_guard_testing.py would refuse once the pid is gone. Never pid 0 or
-    below, whose getpgid would ask after the caller's own group or none."""
+    below, whose getpgid would ask after the caller's own group or none.
+
+    Only ESRCH, or a pid past the C type, says there is none. Any other failure, EPERM
+    (another session's, where a system hides its group) included, counts as a process
+    there: a caller reads "none" as gone, and fifo clears a gone holder's slot."""
     if pid <= 0:
         return False
     try:
         os.getpgid(pid)
-    except PermissionError:  # another session's, where a system hides it
-        return True
-    except (OSError, OverflowError):  # no such process, or a pid past the C type
+    except (ProcessLookupError, OverflowError):
         return False
+    except OSError:  # EPERM or another failure: a process may be there
+        pass
     return True
 
 
@@ -321,8 +325,8 @@ class _PsBackend:
         try:
             text = _ps("-p", str(pid), "-o", "ppid=,pgid=,stat=,etime=,lstart=")
         except Unknown:
-            # The kernel's own answer: no such process (on macOS, or a zombie,
-            # which has ended too), so the failure hides nothing.
+            # getpgid says there is no such process, which on macOS includes a
+            # zombie, one that has ended. So the failed ps hides nothing.
             if not exists(pid):
                 return None
             raise

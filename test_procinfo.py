@@ -1,6 +1,7 @@
 """procinfo tells the facts of real processes: each checked against what the test
 started or against the os module, never against procinfo itself."""
 
+import errno
 import os
 import signal
 import subprocess
@@ -527,3 +528,34 @@ def test_pid_0_and_a_pid_too_big_for_the_system_name_no_process() -> None:
     """getpgid(0) is the caller's own group, and a pid past the C type overflows."""
     assert not procinfo.exists(0)
     assert not procinfo.exists(2**80)
+
+
+def getpgid_failing(monkeypatch, error: OSError) -> None:
+    def getpgid(pid: int) -> int:
+        raise error
+
+    monkeypatch.setattr(procinfo.os, "getpgid", getpgid)
+
+
+def test_a_process_whose_group_this_session_may_not_read_exists(monkeypatch) -> None:
+    """getpgid's EPERM is a process there, another session's on a system that hides
+    its group."""
+    getpgid_failing(
+        monkeypatch, PermissionError(errno.EPERM, "Operation not permitted")
+    )
+
+    assert procinfo.exists(4242)
+
+
+def test_a_getpgid_that_fails_without_saying_no_such_process_never_reads_as_gone(
+    tmp_path, monkeypatch
+) -> None:
+    """Only ESRCH says there is no process. Any other failure says nothing, so the
+    pid counts as there: a failed ps then stays Unknown rather than calling a live
+    holder gone, which would let a second job into its lane."""
+    getpgid_failing(monkeypatch, OSError(errno.EIO, "Input/output error"))
+    fake_ps(tmp_path, monkeypatch, "echo 'ps: process id too large' >&2; exit 1")
+
+    assert procinfo.exists(4242)
+    with pytest.raises(procinfo.Unknown):
+        procinfo._PsBackend().status(4242)

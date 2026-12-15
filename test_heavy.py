@@ -523,17 +523,35 @@ def machine_busy_while(action):
     return cores.busy(before, after, list(cores.counters(after)))
 
 
+# The busy share under which the machine has room for one more spinning core to show.
+ROOM_TO_SPIN = 0.5
+# Set where the machine runs nothing else, as in macos.yml's step before the suite:
+# the spinning-child test then fails on a machine too busy to tell, not skips.
+QUIET_MACHINE = "HEAVY_TEST_QUIET_MACHINE"
+QUIET_SECONDS = 90  # of tries there, under pytest.ini's 120 s for a test
+
+
 def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     """Over a second this process sleeps, and then a second a child spins one core:
     the spin reads at least half a core's share busier, and the sleep under all busy.
     A source with its states out of order fails one or the other: one that files idle
     ticks as busy reads both seconds all busy, and one that swaps idle and user reads
-    the spin as idle time. Other work on a noisy runner moves both readings, so it
-    gets five tries for the spin to show."""
+    the spin as idle time. Other work moves both readings, so it gets several tries
+    for the spin to show.
+
+    A machine already busy has no room for it to show: beside the rest of the suite
+    on a 3-core macOS runner the idle second read 85 to 100% busy, and the spin
+    raised it by less than the margin. There the test skips, unless $QUIET_MACHINE
+    says nothing else runs: macos.yml runs it alone first, where it can't skip, and
+    keeps trying for QUIET_SECONDS, since a runner just booted has busy spells.
+    Skipping is also what a misordered source ends as here, so beside the suite the
+    guard is the test of the share against top's, below."""
     spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
     margin = 0.5 / len(cores.counters(cores.snapshot()))
+    quiet = bool(os.environ.get(QUIET_MACHINE))
+    deadline = time.monotonic() + (QUIET_SECONDS if quiet else 8)
     seen = []
-    for _ in range(5):
+    while not seen or time.monotonic() < deadline:
         # fixed sleep: the idle baseline is a second of this process doing nothing.
         idle = machine_busy_while(lambda: time.sleep(1))
         spinning = machine_busy_while(
@@ -543,8 +561,38 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
         if spinning - idle >= margin:
             break
 
+    print(f"(idle, spinning) busy shares, margin {margin:.3f}: {seen}")
+    calmest = min(idle for idle, _ in seen)
+    if spinning - idle < margin and calmest >= ROOM_TO_SPIN and not quiet:
+        pytest.skip(f"the machine is too busy for one spinning core to show: {seen}")
     assert spinning - idle >= margin, (margin, seen)
-    assert min(idle for idle, _ in seen) < 0.99, seen
+    assert calmest < 0.99, seen
+
+
+@macos_only("top reads the kernel's counters there by itself")
+def test_the_machines_busy_share_agrees_with_tops():
+    """The share read from Mach over a run of `top -l 2` is within 15 points of the
+    busy share top's second sample prints, by the median of five readings, whatever
+    else the machine is doing: a source that swaps idle and user, or files idle as
+    busy, disagrees with top unless the machine stays about half or all busy.
+    Measured on the runner, the two were 1 to 5 points apart."""
+    seen = []
+    for _ in range(5):
+        before = cores.snapshot()
+        top = subprocess.run(
+            ["top", "-l", "2", "-s", "1", "-n", "0"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        after = cores.snapshot()
+        idle = float(re.findall(r"CPU usage:.*?([\d.]+)% idle", top)[-1])
+        ours = cores.busy(before, after, list(cores.counters(after)))
+        seen.append((round(ours, 3), round(1 - idle / 100, 3)))
+
+    print(f"(Mach, top) busy shares: {seen}")
+    apart = sorted(abs(ours - tops) for ours, tops in seen)
+    assert apart[len(apart) // 2] <= 0.15, seen
 
 
 def carried(*reads):

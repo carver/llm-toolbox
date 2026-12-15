@@ -1410,6 +1410,13 @@ runs only `us-spelling`'s test of the repo. Any other path, the hook itself incl
 first asks the gate for heavy's queue (`CHECK_QUEUE_EXIT`, `agent-commit-gate -h`).
 The map is at the top of the hook.
 
+### On GitHub
+
+`.github/workflows/linux.yml` runs the whole suite on GitHub's `ubuntu-latest` for
+each push to main and each pull request: a second Linux beside the sandbox, and
+the check of a commit pushed without `wt-ship`, as from the host.
+`.github/workflows/mutants.yml` runs daily, not on a push.
+
 ### macOS
 
 The checks above run on Linux. `.github/workflows/macos.yml` runs the whole suite

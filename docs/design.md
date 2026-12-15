@@ -415,27 +415,28 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
 - Whether a lane's job may start, there, counts the machine's idle cores against the
   lane's (2026-12-15, the user's choice). Read against the whole machine, the bars
   serialized the lanes (on 12 cores a normal job using 9 is 75% of the machine, so a
-  long job waited for it to end) and meant a different thing on each machine (half of
-  3 cores is 1.5 busy, of 12 it is 6). `heavyqueue.lane_share` gives the share of a
-  lane's worth of cores (L of them) the machine (N cores, read s busy) doesn't leave
-  idle, `1 - min(1, N(1 - s) / L)`, and the quiet wait, a `--few-seconds` job's lull
-  and `heavy status` hold it to the same bars, through `lane_busy`. So a job starts
-  once more than half its lane's worth of cores is idle, three quarters for
-  `--few-seconds`: on 12 cores the normal lane (9) starts with up to 7.5 cores busy,
-  the long lane (3) with up to 10.5, beside a normal job using 9. Where L = N, as on
-  GitHub's 3-core runner, it is s, so nothing changes there; the function is written
-  as `s - (N - L)(1 - s) / L` so that holds to the bit. Sharing (`SHARE_FIT`,
-  `SHARE_IDLE`), the `--alone` outside-work measure, perf promises' load share and
-  `waits --until-quiet` keep the machine's share: for a timing, the other lane's job
-  is outside work. The lines count the machine's idle cores and say what would start
-  the job: `heavy: waiting for idle cores: 1.2 of the machine's 12 are idle; a
-  normal-lane job (9 cores) starts once more than 4.5 stay idle for 10 s.`, a
-  `--few-seconds` job's `the machine averaged 1.2 idle cores over 2 s, counting at
-  most the normal lane's 9, and a --few-seconds job needs more than 6.75` (each
-  sample counts at most the lane's cores, as `lane_share` does, so the average
-  printed is the one the bar judged), and in `heavy status` `normal lane, cores 0-8:
-  1.2 of the machine's 12 cores idle; a job starts with more than 4.5 idle`. In the
-  tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
+  long job waited for it to end) and meant a different thing on each machine (half of 3
+  cores is 1.5 busy, of 12 it is 6). `heavyqueue.lane_share` gives the share of a lane's
+  worth of cores (L of them) the machine (N cores, read s busy) doesn't leave idle, `1 -
+  min(1, N(1 - s) / L)`, and the quiet wait, a `--few-seconds` job's lull and `heavy
+  status` hold it to the same bars, through `lane_busy`. So a job starts once more than
+  half its lane's worth of cores is idle, three quarters for `--few-seconds`: on 12
+  cores the normal lane (9) starts with under 7.5 cores busy, the long lane (3) with
+  under 10.5, so beside a normal job on the other 9. That is Linux's two-lane behavior,
+  no more: a normal job that started while no long job ran or waited holds all 12, and a
+  long job waits for it (`Waiter.start`), as on Linux. Where L = N, as on GitHub's
+  3-core runner, it is s, so nothing changes there; the function is written as `s - (N -
+  L)(1 - s) / L` so that holds to the bit. Sharing (`SHARE_FIT`, `SHARE_IDLE`), the
+  `--alone` outside-work measure, perf promises' load share and `waits --until-quiet`
+  keep the machine's share: for a timing, the other lane's job is outside work. The
+  lines count the machine's idle cores and say what would start the job: `heavy: waiting
+  for idle cores: 1.2 of the machine's 12 are idle; a normal-lane job (9 cores) starts
+  once more than 4.5 stay idle for 10 s.`, a `--few-seconds` job's `the machine averaged
+  1.2 idle cores over 2 s, counting at most the normal lane's 9, and a --few-seconds job
+  needs more than 6.75` (each sample counts at most the lane's cores, as `lane_share`
+  does, so the average printed is the one the bar judged), and in `heavy status` `normal
+  lane, cores 0-8: 1.2 of the machine's 12 cores idle; a job starts with more than 4.5
+  idle`. In the tests, `HEAVY_BUSY` stands for the machine's share s there, so the rule
   runs. Rejected: keeping the machine-wide bar (the lanes serialize); subtracting the
   other lane's holder's CPU time (per-job CPU through `ps` misses reaped children's
   time, and the bar would still depend on the machine's size).

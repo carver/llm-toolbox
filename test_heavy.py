@@ -1175,6 +1175,8 @@ CPUS = sorted(cores.allowed())
 # What a job's report shows for its cores and its OOM score, where the system has them.
 PINNED = CPUS if cores.pinnable() else None
 OOM_FIRST = 1000 if Path("/proc/self/oom_score_adj").exists() else None
+# Whose busy time an --alone job's line reads: the machine's where jobs aren't pinned.
+WHOSE = "its cores" if cores.pinnable() else "the machine's cores"
 BASE_NICE = os.nice(0)
 
 
@@ -2766,7 +2768,7 @@ def outside(box):
 def test_an_alone_job_says_how_much_outside_work_shared_its_cores(outside):
     done = outside(4200, "--alone")
     assert done.returncode == 0, done.stderr
-    assert "other work used 42.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 42.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "the timing may be off; run it again." in done.stderr
     seconds, own, other, *_ = outside.report.read_text().split()
     assert (float(own), float(other)) == (0.0, 42.0)
@@ -2775,7 +2777,7 @@ def test_an_alone_job_says_how_much_outside_work_shared_its_cores(outside):
 
 def test_an_alone_job_on_quiet_cores_hears_no_warning(outside):
     done = outside(0, "--alone")
-    assert "other work used 0.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 0.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "may be off" not in done.stderr
 
 
@@ -2871,7 +2873,7 @@ def test_a_report_file_it_cannot_write_is_named_and_the_job_still_passes(
 def test_the_jobs_own_cpu_is_not_counted_as_other_work(outside):
     # 1000 cores for a run of at least 0.2 s is 200 CPU-seconds, past the 42 busy.
     done = outside(4200, "--alone", HEAVY_CORES_USED="1000", HEAVY_ALONE_SLEEP="0.2")
-    assert "other work used 0.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 0.0 CPU-seconds of {WHOSE}" in done.stderr
 
 
 def test_a_failed_alone_job_still_reports_and_keeps_its_exit_status(outside):
@@ -2882,7 +2884,7 @@ def test_a_failed_alone_job_still_reports_and_keeps_its_exit_status(outside):
 
 def test_the_sccache_servers_cpu_counts_as_the_jobs_own(outside):
     done = outside(4200, "--alone", HEAVY_SCCACHE_AFTER="40")
-    assert "other work used 2.0 CPU-seconds of its cores" in done.stderr
+    assert f"other work used 2.0 CPU-seconds of {WHOSE}" in done.stderr
     assert "40.0 more went to the sccache server" in done.stderr
 
 

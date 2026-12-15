@@ -1092,9 +1092,10 @@ def test_a_run_beside_heavy_other_work_is_logged_but_not_counted(tmp_path):
     )
 
     (line,) = notes(done.stderr)
-    assert (
-        "but other work used " in line and "of its cores, so it doesn't count" in line
-    )
+    # The machine's where jobs aren't pinned, as on macOS.
+    pinned = machinespeed.cores.pinnable()
+    whose = "its cores" if pinned else "the machine's cores"
+    assert "but other work used " in line and f"of {whose}, so it doesn't count" in line
     (logged,) = log_of("proj", "nap").read_text().splitlines()
     assert logged.split("\t")[3].startswith("load=")
 

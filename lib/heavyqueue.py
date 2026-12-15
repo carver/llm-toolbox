@@ -250,13 +250,12 @@ def busy_now(cpus):
 ALONE_OUTSIDE = 0.5  # cores of outside work, on average, past which a timing may be off
 
 
-def busy_seconds(cpus):
-    """(busy, steal): the seconds cpus (as watched_cores reads them) have spent busy
-    since boot, and the host's steal among them, from the system's counters
-    (lib/cores.py's snapshot) or the HEAVY_STAT file, the tests' stand-in."""
+def busy_seconds(watched):
+    """(busy, steal): the seconds the watched cores (watched_cores' answer for a job)
+    have spent busy since boot, and the host's steal among them, from the system's
+    counters (lib/cores.py's snapshot) or the HEAVY_STAT file, the tests' stand-in."""
     text = cores.snapshot(os.environ.get("HEAVY_STAT") or None)
-    cpus = watched_cores(cpus)
-    found = [ticks for cpu, ticks in cores.counters(text).items() if cpu in cpus]
+    found = [ticks for cpu, ticks in cores.counters(text).items() if cpu in watched]
     tick = os.sysconf("SC_CLK_TCK")
     return sum(t.busy for t in found) / tick, sum(t.steal for t in found) / tick
 
@@ -299,15 +298,14 @@ class Use(NamedTuple):
 class Tally:
     """A job's measure, from when it starts to when it ends: its own CPU time (CMD
     and what it waited for, so a process CMD left running counts as other work), and
-    the busy time of its cores (watched, every core where jobs aren't pinned) less that
-    and the sccache server's, which runs a cargo
-    job's compiles but isn't its child. The server is the VM's, so another session's
-    compiles then count as the job's own. A busy time that can't be read leaves
-    `error` set and the Use's other, compiles and steal None. The machine's speed is
-    the newest probe's as the job ends, and probe_later starts the job's own once
-    its slot is free; an --alone job (alone) probes as it ends, after its seconds are
-    taken, and before they start, as `speed_at_start`, where a stop signal stops
-    heavy, as it would before any probe."""
+    the busy time of its cores (watched, every core where jobs aren't pinned) less
+    that and the sccache server's, which runs a cargo job's compiles but isn't its
+    child. The server is the VM's, so another session's compiles then count as the
+    job's own. A busy time that can't be read leaves `error` set and the Use's other,
+    compiles and steal None. The machine's speed is the newest probe's as the job
+    ends, and probe_later starts the job's own once its slot is free; an --alone job
+    (alone) probes as it ends, after its seconds are taken, and before they start, as
+    `speed_at_start`, where a stop signal stops heavy, as it would before any probe."""
 
     def __init__(self, cpus, alone=False):
         self.cpus, self.alone, self.error, self.used = cpus, alone, None, None
@@ -318,7 +316,7 @@ class Tally:
         )
         self.run = heavyhistory.Run()
         try:
-            self.before = busy_seconds(cpus), sccache_seconds()
+            self.before = busy_seconds(self.watched), sccache_seconds()
         except (OSError, ValueError, IndexError) as error:
             self.before, self.error = None, error
 
@@ -330,7 +328,7 @@ class Tally:
             if self.before is not None:
                 try:
                     (busy, stolen), compiles = (
-                        busy_seconds(self.cpus),
+                        busy_seconds(self.watched),
                         sccache_seconds(),
                     )
                     compiles -= self.before[1]

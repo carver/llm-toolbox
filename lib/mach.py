@@ -124,12 +124,15 @@ def free_pages(words):
     The count is no promise that a new process gets that many pages without
     compressing. While the inactive anonymous pages number more than a twentieth of
     the inactive target (osfmk/vm/vm_pageout.c:2002 and 2646), the page-out scan
-    takes anonymous pages, to compress, two in a row (ANONS_GRABBED_LIMIT, 1611)
-    before each file-backed page it drops (2680). The branch that prefers file-backed
-    pages when there are many (2648-2677) is compiled only with CONFIG_JETSAM, which
-    no macOS kernel config enables (config/MASTER.arm64.MacOSX and MASTER.x86_64;
-    MASTER.arm64:69 does). The kernel's own figure for memorystatus is active +
-    inactive + free + speculative pages (osfmk/vm/vm_page.h:1528 and 1549), which
-    counts every inactive page."""
+    takes anonymous pages, to compress, at least two in a row (ANONS_GRABBED_LIMIT,
+    1611) before each file-backed page it drops (2680), and while the file cache is
+    under its minimum, only anonymous pages (2622-2625). The branch that prefers
+    file-backed pages when there are many (2648-2677) is compiled only with
+    CONFIG_JETSAM, which no macOS kernel config enables (config/MASTER.arm64.MacOSX
+    and MASTER.x86_64; MASTER.arm64:69 does). The kernel's own figure for
+    memorystatus is active + inactive + free + speculative pages
+    (osfmk/vm/vm_page.h:1528 and 1549), which counts every inactive page. Its free is
+    the kernel's free count, vm_page_free_count, which leaves the speculative pages
+    out; host_statistics64's free count, read here, adds them in (host.c:818)."""
     file_backed = words[EXTERNAL] - words[SPECULATIVE]
     return words[FREE] + words[PURGEABLE] + file_backed // 2

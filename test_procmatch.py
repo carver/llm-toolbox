@@ -164,8 +164,11 @@ def test_no_match_by_name_says_where_a_script_goes_by_its_interpreters_name(
     """As on macOS: the script's own name matches nothing there, so the hint says
     what it is listed under. Linux, which names it for itself, says nothing more."""
     monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", names_scripts)
+    # The real listing: the search for what -f would match spares the caller's
+    # ancestors, which the ps backend refuses to guess from a listing without them.
+    listed = procinfo.processes()
 
-    assert none_matched("job.py", "safeps", False, {}) == NONE_MATCHED
+    assert none_matched("job.py", "safeps", False, listed) == NONE_MATCHED
 
     error = capsys.readouterr().err
     assert "no process matches 'job.py'" in error
@@ -177,6 +180,6 @@ def test_no_match_with_f_has_nothing_to_add(
 ) -> None:
     monkeypatch.setattr(procinfo, "NAMES_SCRIPTS", False)
 
-    none_matched("job.py", "safeps", True, {})
+    none_matched("job.py", "safeps", True, procinfo.processes())
 
     assert "interpreter" not in capsys.readouterr().err

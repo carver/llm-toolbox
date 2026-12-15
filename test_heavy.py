@@ -2050,6 +2050,10 @@ def test_where_jobs_arent_pinned_nothing_shares_while_an_alone_job_runs(
 
     w = background("--share", "--", *waiter[0], script=unpinnable, stderr=log)
     wait_until(has_text(log, "--alone"), "the waiter to say why it doesn't share")
+    # fixed sleep: the test waits for the waiter NOT to share, and a wrong share
+    # needs HEAVY_SHARE_SECONDS of samples first, so no poll can stand in.
+    time.sleep(0.5)
+    assert not waiter[1].exists(), log.read_text()
     release.touch()
     wait_until(waiter[1].exists, "the waiter to share once the --alone job ends")
     shared, released = waiter[1].stat(), release.stat()

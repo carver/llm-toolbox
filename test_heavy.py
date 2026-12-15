@@ -523,17 +523,30 @@ def machine_busy_while(action):
     return cores.busy(before, after, list(cores.counters(after)))
 
 
+# The busy share under which the machine has room for one more spinning core to show.
+ROOM_TO_SPIN = 0.5
+# Set where the machine runs nothing else, as in macos.yml's step before the suite:
+# the spinning-child test then fails on a machine too busy to tell, not skips.
+QUIET_MACHINE = "HEAVY_TEST_QUIET_MACHINE"
+
+
 def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     """Over a second this process sleeps, and then a second a child spins one core:
     the spin reads at least half a core's share busier, and the sleep under all busy.
     A source with its states out of order fails one or the other: one that files idle
     ticks as busy reads both seconds all busy, and one that swaps idle and user reads
-    the spin as idle time. Other work on a noisy runner moves both readings, so it
-    gets five tries for the spin to show."""
+    the spin as idle time. Other work moves both readings, so it gets several tries
+    for the spin to show.
+
+    A machine already busy has no room for it to show: beside the rest of the suite
+    on a 3-core macOS runner the idle second read 85 to 100% busy, and the spin
+    raised it by less than the margin. There the test skips, unless $QUIET_MACHINE
+    says nothing else runs: macos.yml runs it alone first, where it can't skip."""
     spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
     margin = 0.5 / len(cores.counters(cores.snapshot()))
+    quiet = bool(os.environ.get(QUIET_MACHINE))
     seen = []
-    for _ in range(5):
+    for _ in range(10 if quiet else 5):
         # fixed sleep: the idle baseline is a second of this process doing nothing.
         idle = machine_busy_while(lambda: time.sleep(1))
         spinning = machine_busy_while(
@@ -543,8 +556,11 @@ def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
         if spinning - idle >= margin:
             break
 
+    calmest = min(idle for idle, _ in seen)
+    if spinning - idle < margin and calmest >= ROOM_TO_SPIN and not quiet:
+        pytest.skip(f"the machine is too busy for one spinning core to show: {seen}")
     assert spinning - idle >= margin, (margin, seen)
-    assert min(idle for idle, _ in seen) < 0.99, seen
+    assert calmest < 0.99, seen
 
 
 def carried(*reads):

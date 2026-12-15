@@ -19,10 +19,12 @@ CPU_STATES = 4  # user, system, idle, nice: CPU_STATE_USER 0 to CPU_STATE_NICE 3
 HOST_VM_INFO64 = 4  # mach/host_info.h
 # HOST_VM_INFO64_REV1_COUNT: vm_statistics64 up to its rev1 fields, in 32-bit words.
 # HOST_VM_INFO64_COUNT is 40 in current XNU (rev2 adds swapped_count); asked for 38,
-# the kernel fills the rev1 fields, which hold every count free_bytes adds:
-# free_count, inactive_count and purgeable_count, at these words.
+# the kernel fills the rev1 fields, which hold every count free_bytes reads:
+# free_count, purgeable_count, speculative_count and external_page_count, at these
+# words (mach/vm_statistics.h: 4 counts, 9 64-bit ones, 2 counts, 4 64-bit ones,
+# then compressor_page_count, throttled_count and external_page_count).
 HOST_VM_INFO64_REV1_COUNT = 38
-FREE, INACTIVE, PURGEABLE = 0, 2, 22
+FREE, PURGEABLE, SPECULATIVE, EXTERNAL = 0, 22, 23, 34
 
 
 @functools.cache
@@ -80,10 +82,30 @@ def cpu_ticks():
 
 
 def free_bytes():
-    """The memory a new process can have without paging anything out, in bytes:
-    free, inactive and purgeable pages (host_statistics64; the kernel's free count
-    holds the speculative pages vm_stat lists apart), times the kernel's page size
-    (host_page_size), which vm_stat prints too."""
+    """Free memory in bytes: free, file-backed and purgeable pages (host_statistics64),
+    times the kernel's page size (host_page_size), which vm_stat prints too. These are
+    macOS's counterparts of what Linux's MemAvailable counts, free pages and page
+    cache, which heavy's SHARE_MEMORY bar was set against. Inactive pages are left
+    out, since the anonymous ones among them free only by compressing. The sum is no
+    promise that a new process gets that much without compressing: macOS compresses
+    anonymous pages as soon as free pages run short, however many file-backed pages it
+    could drop instead.
+
+    Each page counts once, by XNU's source (apple-oss-distributions/xnu at f6217f8):
+    the speculative pages are in both the free count and the file-backed one
+    (osfmk/kern/host.c:818 adds them to free_count; vm_page_speculate,
+    osfmk/vm/vm_resident.c:5939-5940, counts each as pageable external), so they are
+    taken out once, as vm_stat's `Pages free` does. Purgeable pages (volatile ones,
+    vm_resident.c:3184-3186) are never file-backed: an object becomes purgeable only
+    where vm_object_allocate made it (osfmk/vm/vm_map.c:3345 and 3362,
+    vm_memory_entry.c:343 and 380, and at vm_map.c:12864 a copy that
+    vm_object_copy_slowly allocates, vm_object.c:3309), whose template is internal
+    (vm_object.c:304), and vm_object_purgable_control refuses one that isn't
+    purgeable already (vm_object.c:5981).
+
+    The kernel's own figure is another sum: macOS's kernel, built without jetsam
+    (config/MASTER.arm64.MacOSX, MASTER.x86_64), gives memorystatus active, inactive,
+    free and speculative pages (osfmk/vm/vm_page.h:1528 and 1549)."""
     lib, host, _ = _host()
     stats, words = (
         (natural_t * HOST_VM_INFO64_REV1_COUNT)(),
@@ -96,4 +118,5 @@ def free_bytes():
     status = lib.host_page_size(host, ctypes.byref(page))
     if status != 0:
         raise OSError(f"host_page_size failed (kern_return_t {status})")
-    return (stats[FREE] + stats[INACTIVE] + stats[PURGEABLE]) * page.value
+    pages = stats[FREE] - stats[SPECULATIVE] + stats[EXTERNAL] + stats[PURGEABLE]
+    return pages * page.value

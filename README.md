@@ -601,11 +601,16 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   seconds, or at the first quiet sample when it arrived to a free lane; then
   CMD runs in the foreground with the terminal, pinned to those cores
   (`CARGO_BUILD_JOBS` to match; on macOS, which can't pin, by
-  `CARGO_BUILD_JOBS` alone), and heavy exits with its status. With
+  `CARGO_BUILD_JOBS` alone), and heavy exits with its status. On macOS a job
+  runs on any core, so heavy waits for the whole machine, not a lane's cores,
+  to fall under each bar (half busy to start, 25% for `--few-seconds`, 30% to
+  share): a job in one lane holds back a job in the other, and a small or busy
+  Mac can wait minutes. With
   `--share`, a job can start beside a lane's holder at nice 10: the first such
   waiter whose usual cores fit beside the holder's in three quarters of the
-  cores, or any once the holder's cores have averaged under 30% busy for
-  `$HEAVY_SHARE_SECONDS` (90), with 4 GiB of memory free either way. A sharer
+  holder's cores, or any once those cores have averaged under 30% busy for
+  `$HEAVY_SHARE_SECONDS` (90), with 4 GiB of memory free either way; on macOS
+  the machine's cores stand in for the holder's. A sharer
   can run several times slower than alone, so `--share` suits work without
   wall-clock limits, such as a build; many test suites have them, from the
   runner (pytest-timeout, nextest's slow-timeout) or in the tests, and commit
@@ -654,7 +659,8 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   (2), as before a timing run; `$HEAVY_LOADAVG` stands in for `/proc/loadavg`
   in the tests.
   An `--alone` job ends with a line
-  giving the CPU-seconds other work used on its cores while it ran, warning
+  giving the CPU-seconds other work used on its cores (on macOS, the
+  machine's) while it ran, warning
   past `$HEAVY_ALONE_OUTSIDE` (0.5)
   cores on average that the timing may be off; sccache's server's CPU counts
   as the job's own, and the line names it, as it names the host's steal and the
@@ -1423,6 +1429,17 @@ lane's cores and keeps to its share by `CARGO_BUILD_JOBS` alone, which `heavy
 status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
 to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
 There is no speed probe, so no `--alone` line names the machine's speed.
+heavy measures a Mac through Mach, in place of `/proc`: each core's CPU ticks
+and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Since a
+job runs on any core, every busy share it reads for a lane is the whole
+machine's, performance and efficiency cores alike. So heavy waits for the
+whole machine to fall under its bars (50% busy to start, 25% for
+`--few-seconds`, 30% to share), a job in one lane holds back a job in the
+other, and a small or busy Mac can wait minutes: GitHub's 3-core runner, idle,
+sat at 32-86% busy and kept `heavy -- true` waiting over 3 minutes. macOS
+counts no OOM kills and `ps` gives no reaped children's CPU time, so a failed
+job never hears of the OOM killer, and the compiles of an sccache server
+already running count as other work, not the job's.
 
 heavy's queue and wt-ship's landing flag tell a holder that ended from a live one
 by its PID and start time, which on macOS come from `ps` (`lib/procinfo.py`): one

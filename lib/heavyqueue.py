@@ -24,7 +24,8 @@ A waiter that asks to (`--share`) starts beside the holder, as its lane's sharer
 when the share slot is free, the holder doesn't run `--alone`, 4 GiB of memory are
 free, and either both jobs' history says the waiter's usual cores fit in 75% of the
 holder's cores beside the holder's load, or the holder's cores have averaged under 30%
-busy for HEAVY_SHARE_SECONDS. The first waiter in line that may share does: a waiter
+busy for HEAVY_SHARE_SECONDS; where jobs aren't pinned, the machine's cores stand in
+for the holder's. The first waiter in line that may share does: a waiter
 that may steps aside for each one ahead of it that asked to share and fits too, by its
 own samples and their history, for SHARE_PATIENCE seconds times its place among them,
 so the order holds however late each one's polls come. A sharer runs on the holder's
@@ -87,8 +88,9 @@ LANES = ("normal", "long")
 SLOTS = ("slot", "share")  # a lane's holder, and its sharer
 QUIET_SHARE = 0.5
 SHARE_NICE = 10
-SHARE_FIT = 0.75  # of the holder's cores: its load and a sharer's usual cores, at most
-SHARE_IDLE = 0.3  # how busy, at most, a holder's cores average for anyone to share
+# Of the holder's cores, or the machine's where jobs aren't pinned (watched_cores):
+SHARE_FIT = 0.75  # its load and a sharer's usual cores, at most
+SHARE_IDLE = 0.3  # how busy, at most, those cores average for anyone to share
 SHARE_MEMORY = 4 * 2**30  # bytes of MemAvailable a sharer needs
 # More, for a waiter that last found too little: memory that hovers at the floor
 # doesn't flip its reason, and its waiting line, at every poll.

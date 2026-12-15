@@ -1102,11 +1102,12 @@ def test_a_run_beside_heavy_other_work_is_logged_but_not_counted(tmp_path):
 def test_where_jobs_arent_pinned_the_load_is_a_share_of_the_machines_cores(tmp_path):
     """A long job, on a quarter of the cores, that ran while every core gained 0.8 s
     of busy time: unpinned, it read every core's, so its load is that busy time over
-    every core's run, not over its quarter's, which would read four times as busy."""
+    every core's run, not over its quarter's, which would read four times as busy,
+    and its note says whose cores."""
     cpus = sorted(machinespeed.cores.allowed())
     if len(cpus) < 4:
         pytest.skip("needs at least 4 CPUs to split")
-    repo = make_repo(tmp_path / "proj", promise("nap", "^sh", 30))
+    repo = make_repo(tmp_path / "proj", promise("nap", "^sh", TINY))
     stat, after, sccache = tmp_path / "stat", tmp_path / "after", tmp_path / "sccache"
     stat.write_text(proc_stat(0))
     after.write_text(proc_stat(80))
@@ -1144,6 +1145,8 @@ def test_where_jobs_arent_pinned_the_load_is_a_share_of_the_machines_cores(tmp_p
     assert float(load.removeprefix("load=")) * float(seconds) == pytest.approx(
         0.8, rel=0.15
     ), logged
+    (line,) = notes(done.stderr)
+    assert "% of the machine's cores, so it doesn't count" in line, line
 
 
 # perf-promises status, over a prepared log

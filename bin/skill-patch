@@ -210,10 +210,7 @@ def apply(names: list[str]) -> int:
         status = tp.apply(skill, patch)
         if status == "conflict":
             conflicts += 1
-            print(
-                f"  CONFLICT {name}: {patch.name} no longer fits; redo it on {skill}, "
-                f"then skill-patch save {name} -C WORKTREE"
-            )
+            print(f"  {tp.not_applied_line(name)}")
         elif status == "applied":
             print(f"  patched {name}")
     return 1 if conflicts else 0

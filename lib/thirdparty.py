@@ -220,6 +220,17 @@ def is_applied(skill_dir: Path, patch: Path) -> bool:
     return run_patch(skill_dir, patch, "-R", "--dry-run")
 
 
+def not_applied_line(name: str) -> str:
+    """What to print for a patch that doesn't fit its installed skill, which
+    `apply` then leaves as it was."""
+    return (
+        f"PATCH NOT APPLIED {name}: {name}.patch doesn't fit the installed version, "
+        f"so the skill runs without your edits. Redo them on {INSTALLED / name} "
+        f"(the patch shows them), then `skill-patch save {name} -C WORKTREE` "
+        "in an llm-toolbox worktree"
+    )
+
+
 def apply(skill_dir: Path, patch: Path) -> str:
     """'applied', 'already' or 'conflict'. A conflict leaves the skill untouched."""
     if is_applied(skill_dir, patch):

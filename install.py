@@ -530,9 +530,9 @@ def install_third_party_skills() -> int:
     return failures
 
 
-def update_third_party_skills() -> int:
-    """Returns 1 when the update fails, plus the number of skill patches that no
-    longer fit. `npx skills` replaces a skill only when its upstream folder
+def update_third_party_skills() -> tuple[int, list[str]]:
+    """Returns 1 when the update fails, else 0, and the skills whose patch no
+    longer fits. `npx skills` replaces a skill only when its upstream folder
     changed, overwriting any hand edits to it; the patches then go back on.
     Prints what the update changed in each skill (bin/skills-news --since)."""
     names = [n for names in THIRD_PARTY_SKILLS.values() for n in names]
@@ -548,10 +548,10 @@ def update_third_party_skills() -> int:
             problem = f"`{' '.join(cmd)}` exited {exited}" if exited else ""
         except FileNotFoundError:
             problem = "npx not found -- install Node, then re-run"
-        conflicts = apply_skill_patches()
+        unpatched = apply_skill_patches()
         if problem:
             say(f"FAILED update: {problem}")
-            return 1 + conflicts
+            return 1, unpatched
         # Both sides carry the patches, so the report shows the upstream change.
         report = [str(BIN_SRC / "skills-news"), "--since", before]
         try:
@@ -562,7 +562,7 @@ def update_third_party_skills() -> int:
             say(
                 f"the update worked, but `{' '.join(report)}` had a problem (see above)"
             )
-        return conflicts
+        return 0, unpatched
 
 
 def merged_crontab(current: str, ours: list[str]) -> str:
@@ -613,10 +613,11 @@ def cron_name(line: str) -> str:
     return line.rpartition(CRON_MARKER)[2].strip() or "(unnamed)"
 
 
-def apply_skill_patches() -> int:
+def apply_skill_patches() -> list[str]:
     """Put skill-patches/ back on the skills they patch, after an install or
-    update replaced them. Returns the number that no longer fit."""
-    conflicts = 0
+    update replaced them. Returns the skills whose patch no longer fits, which
+    are left as installed."""
+    unpatched = []
     for patch in sorted(thirdparty.PATCHES.glob("*.patch")):
         skill = thirdparty.INSTALLED / patch.stem
         if not skill.is_dir():
@@ -625,13 +626,9 @@ def apply_skill_patches() -> int:
         if status == "applied":
             say(f"patched {patch.stem}")
         elif status == "conflict":
-            say(
-                f"CONFLICT {patch.stem}: {patch.name} no longer fits the new version; "
-                f"redo the edit on {skill}, then "
-                f"`skill-patch save {patch.stem} -C WORKTREE` in an llm-toolbox worktree"
-            )
-            conflicts += 1
-    return conflicts
+            say(thirdparty.not_applied_line(patch.stem))
+            unpatched.append(patch.stem)
+    return unpatched
 
 
 def enable_git_hooks() -> int:
@@ -698,11 +695,23 @@ def main(argv=None):
         + set_status_line()
     )
     failures = install_third_party_skills() + enable_git_hooks() + install_cron()
-    failures += update_third_party_skills() if args.update else apply_skill_patches()
+    if args.update:
+        failed, unpatched = update_third_party_skills()
+        failures += failed
+    else:
+        unpatched = apply_skill_patches()
     check_environment()
     if conflicts:
         say(f"{conflicts} link(s) not made -- resolve the conflicts above by hand")
-    return 1 if conflicts or failures else 0
+    if unpatched:
+        # Last, so the update's report can't scroll it away.
+        say(
+            f"{len(unpatched)} skill patch(es) not applied, so these skills run "
+            f"without your edits: {', '.join(unpatched)}. Rerunning install.py won't "
+            f"change that: redo each edit on {thirdparty.INSTALLED}/NAME, then "
+            "`skill-patch save NAME -C WORKTREE` in an llm-toolbox worktree"
+        )
+    return 1 if conflicts or failures or unpatched else 0
 
 
 if __name__ == "__main__":

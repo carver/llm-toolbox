@@ -606,8 +606,9 @@ The sbx sandbox runs this automatically: `sandbox-setup/setup.py` lists it in
   (`CARGO_BUILD_JOBS` to match; on macOS, which can't pin, by
   `CARGO_BUILD_JOBS` alone), and heavy exits with its status. On macOS a job
   runs on any core, so a lane's job starts once the machine's idle cores come
-  to more than half the lane's (three quarters for `--few-seconds`): on 12
-  cores a long job on 3 starts beside a normal job using 9. With
+  to more than half the lane's (three quarters for `--few-seconds`), and the
+  lanes behave as on Linux: on 12 cores a long job on 3 starts beside a normal
+  job on the other 9, but waits for one that started alone, on all 12. With
   `--share`, a job can start beside a lane's holder at nice 10: the first such
   waiter whose usual cores fit beside the holder's in three quarters of the
   holder's cores, or any once those cores have averaged under 30% busy for
@@ -1440,13 +1441,17 @@ status` and a sharer's line say; agent-commit-gate's run outside the queue keeps
 to its one cargo job the same way. A job whose heavy is killed by SIGKILL runs on.
 There is no speed probe, so no `--alone` line names the machine's speed.
 heavy measures a Mac through Mach, in place of `/proc`: each core's CPU ticks
-and the free memory, with `getloadavg` for `heavy waits --until-quiet`. Since a
+and the free memory (free, file-backed and purgeable pages, the nearest to
+Linux's MemAvailable), with `getloadavg` for `heavy waits --until-quiet`. Since a
 job runs on any core, heavy reads the whole machine, performance and
 efficiency cores alike. A lane's job starts once the machine's idle cores come
 to more than half the lane's (more than three quarters for `--few-seconds`),
-so on 12 cores a long job on 3 starts beside a normal job using 9; sharing
-still needs the machine's cores under 30% busy. The waiting lines and `heavy
-status` count idle cores. A Mac too small to split, or a busy one, can wait
+so the two lanes behave as on Linux: on 12 cores a long job on 3 starts beside
+a normal job on the other 9, and waits, as there, for a normal job that
+started alone on all 12. A sharer starts as on Linux, with the machine's cores
+for the holder's: when its usual cores and the machine's load fit in three
+quarters of the machine's cores, or once those have averaged under 30% busy.
+The waiting lines and `heavy status` count idle cores. A Mac too small to split, or a busy one, can wait
 minutes: GitHub's 3-core runner, idle, sat at 32-86% busy and kept `heavy --
 true` waiting over 3 minutes. macOS
 counts no OOM kills and `ps` gives no reaped children's CPU time, so a failed

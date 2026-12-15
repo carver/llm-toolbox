@@ -4546,3 +4546,27 @@ def test_with_no_stand_in_an_alone_job_reads_its_cores_outside_work(measuring):
     other = re.search(r"other work used ([\d.]+) CPU-seconds", done.stderr)
     assert other, done.stderr
     assert 0 <= float(other[1]) <= seconds * os.cpu_count() * 1.1, done.stderr
+
+
+def test_status_reads_every_lane_from_one_sample_of_the_cores(tmp_path, monkeypatch):
+    """A sample lasts HEAVY_POLL seconds (1 by default), so one per lane would make
+    status as slow as the lanes are many."""
+    if heavyqueue.split(sorted(cores.allowed())) is None:
+        pytest.skip("one lane below 4 cores, as on a CI runner: one sample anyway")
+    monkeypatch.setenv("HEAVY_DIR", str(tmp_path / "heavy"))
+    monkeypatch.setenv("HEAVY_POLL", "0.01")
+    monkeypatch.delenv("HEAVY_BUSY", raising=False)
+    taken = []
+    real = cores.sample
+
+    def counted(path, seconds):
+        taken.append(path)
+        return real(path, seconds)
+
+    monkeypatch.setattr(cores, "sample", counted)
+
+    shown = heavyqueue.status()
+
+    assert len(taken) == 1, shown
+    lanes = [line for line in shown.splitlines() if re.match(r"\w+ lane, cores", line)]
+    assert len(lanes) == len(heavyqueue.LANES), shown

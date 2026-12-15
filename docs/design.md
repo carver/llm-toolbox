@@ -453,15 +453,21 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
   states are in order.
 - The spinning child needs room to show: beside the suite's other tests the 3-core
   runner read 85 to 100% busy over the idle second, and the first push of main
-  failed on it (2026-12-15). So it skips on a machine half busy or more, and a
-  misordered source can end as that same skip. A macOS-only test holds the share
-  read over a run of `top -l 2 -s 3` within 15 points of top's own, but it too
-  misses a misordering at some loads: a source that files idle as busy reads all
-  busy, within 15 points at 85% busy or more, and one that swaps idle and user
-  reads 1-u against top's u+s (user, system), the same at about half busy. So
-  macos.yml runs both alone before the suite, on a quiet runner, where the spinning
-  child can't skip and tries for 90 s and both misorderings show; that step is what
-  checks the source's order on macOS.
+  failed on it (2026-12-15). So in the suite it skips on a machine half busy or
+  more, and a misordered source can end as that same skip. macos.yml's step before
+  the suite runs it alone, where it may not skip and tries for up to 240 s. That
+  runner isn't quiet either: a calm one reads about 40% busy, and one read 91 to
+  100% busy for its first 12 s. Alone, the test fails a misordered source at any
+  load: one that swaps idle and user reads the spin as less busy than the sleep,
+  and one that files idle as busy reads both seconds all busy, which its check that
+  the calmest second read under 99% catches. That step is what checks the source's
+  order on macOS.
+- A macOS-only test, run in the same step, holds the share read over a run of
+  `top -l 2 -s 3` within 15 points of top's own. It misses idle filed as busy when
+  the machine is 85% busy or more, and a swap of idle and user at about 55 to 65%
+  busy, where 1-u reads like top's u+s (user, system). What it adds is a check of
+  magnitude, the scale, core count and tick unit, against top, which reads the
+  kernel's counters by itself; the spinning test can't see those.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

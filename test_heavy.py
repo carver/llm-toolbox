@@ -525,27 +525,32 @@ def machine_busy_while(action):
 
 # The busy share under which the machine has room for one more spinning core to show.
 ROOM_TO_SPIN = 0.5
-# Set where the machine runs nothing else, as in macos.yml's step before the suite:
-# the spinning-child test then fails on a machine too busy to tell, not skips.
+# Set where the spinning-child test runs alone, as in macos.yml's step before the
+# suite. It may not skip there, and fails on a machine too busy to tell.
 QUIET_MACHINE = "HEAVY_TEST_QUIET_MACHINE"
-QUIET_SECONDS = 90  # of tries there, under pytest.ini's 120 s for a test
+# Of tries in that step. Across six macOS runs the spin showed on try 1 four times,
+# on try 3 once and on try 7 once, about 15 s in. 240 s leaves a slower runner room,
+# and the test's timeout is a minute more, past pytest.ini's 120 s.
+QUIET_SECONDS = 240
 
 
+@pytest.mark.timeout(QUIET_SECONDS + 60)
 def test_a_child_spinning_one_core_reads_as_a_core_more_busy_than_idle_time():
     """Over a second this process sleeps, and then a second a child spins one core:
     the spin reads at least half a core's share busier, and the sleep under all busy.
-    A source with its states out of order fails one or the other: one that files idle
-    ticks as busy reads both seconds all busy, and one that swaps idle and user reads
-    the spin as idle time. Other work moves both readings, so it gets five tries for
-    the spin to show.
+    A source with its states out of order fails one or the other at any load: one
+    that swaps idle and user reads the spin as less busy than the sleep, and one that
+    files idle ticks as busy reads both seconds all busy, over the calmest check.
+    Other work moves both readings, so it gets five tries for the spin to show.
 
     A machine already busy has no room for it to show: beside the rest of the suite
     on a 3-core macOS runner the idle second read 85 to 100% busy, and the spin
-    raised it by less than the margin. There the test skips, unless $QUIET_MACHINE
-    says nothing else runs: macos.yml runs it alone first, where it can't skip, and
-    keeps trying for QUIET_SECONDS, since a runner just booted has busy spells. A
-    misordered source can end as that same skip, so that step, not the suite, is
-    where this test guards the source."""
+    raised it by less than the margin. There the test skips, and a misordered source
+    can end as that same skip. $QUIET_MACHINE says the test runs alone and may not
+    skip. macos.yml's step before the suite sets it, and the test then tries for up
+    to QUIET_SECONDS, since that runner is busy too: a calm one reads about 40% busy,
+    and one read 91 to 100% for its first 12 s. That step, not the suite, is where
+    this test guards the source's order."""
     spin = "import time\nend = time.monotonic() + 1\nwhile time.monotonic() < end: pass"
     margin = 0.5 / len(cores.counters(cores.snapshot()))
     quiet = bool(os.environ.get(QUIET_MACHINE))
@@ -576,10 +581,14 @@ def test_the_machines_busy_share_agrees_with_tops():
     Measured on the runner, the two were 1 to 5 points apart.
 
     With u, s and i top's user, system and idle shares, a source that swaps idle and
-    user reads 1-u against top's u+s, which agree when the machine is about half
-    busy; one that files idle as busy reads all busy, within 15 points of top once
-    the machine is 85% busy or more, as the runner is beside the suite. So this
-    catches both only on a quiet machine, as in macos.yml's step before the suite.
+    user reads 1-u against top's u+s, within 15 points when the machine is about 55
+    to 65% busy; one that files idle as busy reads all busy, within 15 points of top
+    once the machine is 85% busy or more, as the runner is beside the suite. So this
+    test is no check of the source's order, which the spinning-child test makes at
+    any load. What it adds is the magnitude, the scale, core count and tick unit,
+    held against top, which reads the kernel's counters by itself. It prints top's
+    user and system shares beside each reading, to show how near each came to the
+    band where a swap reads the same.
 
     The two windows differ: ours spans top's whole run, its first sample included,
     while top's second sample covers only the last interval. With `-s 1` the run
@@ -596,14 +605,16 @@ def test_the_machines_busy_share_agrees_with_tops():
             env=os.environ | {"LC_ALL": "C"},
         ).stdout
         after = cores.snapshot()
-        idles = re.findall(r"CPU usage:.*?([\d.]+)% idle", top)
-        assert len(idles) == 2, f"top printed other than two CPU usage lines:\n{top}"
-        idle = float(idles[-1])
+        usage = re.findall(
+            r"CPU usage: ([\d.]+)% user, ([\d.]+)% sys, ([\d.]+)% idle", top
+        )
+        assert len(usage) == 2, f"top printed other than two CPU usage lines:\n{top}"
+        user, system, idle = (float(share) / 100 for share in usage[-1])
         ours = cores.busy(before, after, list(cores.counters(after)))
-        seen.append((round(ours, 3), round(1 - idle / 100, 3)))
+        seen.append(tuple(round(x, 3) for x in (ours, 1 - idle, user, system)))
 
-    print(f"(Mach, top) busy shares: {seen}")
-    apart = sorted(abs(ours - tops) for ours, tops in seen)
+    print(f"(Mach busy, top busy, top user, top sys) shares: {seen}")
+    apart = sorted(abs(ours - tops) for ours, tops, _, _ in seen)
     assert apart[len(apart) // 2] <= 0.15, seen
 
 

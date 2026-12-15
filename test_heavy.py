@@ -1196,7 +1196,7 @@ def test_where_jobs_arent_pinned_status_counts_the_machines_idle_cores_for_a_lan
         assert lane_line == (
             f"normal lane, cores {cores.span(CPUS)}: {0.75 * count:.1f} of the"
             f" machine's {count} cores idle; a job starts with more than"
-            f" {count / 2:g}"
+            f" {count / 2:g} idle"
         ), shown.stdout
 
 
@@ -1238,8 +1238,9 @@ def test_where_jobs_arent_pinned_a_waiter_counts_the_machines_idle_cores(
     else:
         line = (
             f"heavy: waiting for idle cores: {0.05 * len(CPUS):.1f} of the"
-            f" machine's {len(CPUS)} are idle, and the long lane's {len(quarter)}"
-            f" need more than {len(quarter) / 2:g} idle for 0.2 s.\n"
+            f" machine's {len(CPUS)} are idle; a long-lane job ({len(quarter)}"
+            f" cores) starts once more than {len(quarter) / 2:g} stay idle for"
+            " 0.2 s.\n"
         )
     assert line in log.read_text(), log.read_text()
 
@@ -1293,8 +1294,8 @@ def test_where_jobs_arent_pinned_a_normal_job_waits_for_half_its_lane_idle(
     assert status == 0, log.read_text()
     assert out == "ran\n"
     assert (
-        f"and the normal lane's {rest} need more than {rest / 2:g} idle"
-        in log.read_text()
+        f"; a normal-lane job ({rest} cores) starts once more than {rest / 2:g}"
+        " stay idle" in log.read_text()
     ), log.read_text()
 
 
@@ -1327,9 +1328,10 @@ def test_where_jobs_arent_pinned_a_few_seconds_job_counts_the_machines_idle_core
         line = f"heavy: cores {cores.span(rest)} averaged 90% busy over"
     else:
         line = (
-            f"heavy: idle cores, counted up to the normal lane's {len(rest)},"
-            f" averaged {0.1 * len(CPUS):.1f} over 0.1 s, not more than"
-            f" {0.75 * len(rest):g}, so this --few-seconds job waits"
+            f"heavy: the machine averaged {0.1 * len(CPUS):.1f} idle cores over"
+            f" 0.1 s, counting at most the normal lane's {len(rest)}, and a"
+            f" --few-seconds job needs more than {0.75 * len(rest):g}, so this"
+            " --few-seconds job waits"
         )
     assert line in log.read_text(), log.read_text()
 
@@ -4441,13 +4443,13 @@ def waits_on_busy_cores(job, log):
     test of a spinning child against idle time (above) guards against that."""
     assert job.poll() is None, log.read_text()
     text = log.read_text()
-    # A lane's share, as the bar reads it: unpinned, need is half the lane's cores.
+    # A lane's share, as the bar reads it: unpinned, the lane's cores not left idle.
     shares = [int(share) / 100 for share in re.findall(r"are (\d+)% busy", text)]
     shares += [
-        1 - float(idle) / (2 * float(need))
-        for idle, need in re.findall(
-            r"(\S+) of the machine's \d+ are idle, and the \w+ lane's \d+ need more"
-            r" than (\S+) idle",
+        1 - float(idle) / int(lane)
+        for idle, lane in re.findall(
+            r"(\S+) of the machine's \d+ are idle; a \w+-lane job \((\d+) cores\)"
+            r" starts once",
             text,
         )
     ]
@@ -4525,7 +4527,7 @@ def test_with_no_stand_in_status_reads_how_busy_each_lane_is(measuring):
     else:
         idle = re.fullmatch(
             r"normal lane, cores \S+: ([\d.]+) of the machine's (\d+) cores idle;"
-            r" a job starts with more than [\d.]+",
+            r" a job starts with more than [\d.]+ idle",
             first,
         )
         assert idle and 0 <= float(idle[1]) <= int(idle[2]), shown.stdout

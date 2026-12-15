@@ -959,8 +959,9 @@ class Lull:
         if mean >= self.limit:
             count = len(self.measured)
             return (
-                f"idle cores, counted up to the {self.lane} lane's {count}, averaged"
-                f" {count * (1 - mean):.1f} over {self.window:g} s, not more than"
+                f"the machine averaged {count * (1 - mean):.1f} idle cores over"
+                f" {self.window:g} s, counting at most the {self.lane} lane's {count},"
+                f" and a --few-seconds job needs more than"
                 f" {count * (1 - self.limit):g}"
             )
         short = memory_short()
@@ -1201,9 +1202,9 @@ class Waiter:
             )
         return (
             f"heavy: waiting for idle cores: {reading.idle:.1f} of the machine's"
-            f" {reading.machine} are idle, and the {self.lane} lane's {len(measured)}"
-            f" need more than {len(measured) * (1 - QUIET_SHARE):g} idle for"
-            f" {quiet_for:g} s."
+            f" {reading.machine} are idle; a {self.lane}-lane job ({len(measured)}"
+            f" cores) starts once more than {len(measured) * (1 - QUIET_SHARE):g}"
+            f" stay idle for {quiet_for:g} s."
         )
 
     def look(self):
@@ -1308,6 +1309,7 @@ def status():
             busy = (
                 f"{reading.idle:.1f} of the machine's {reading.machine} cores idle;"
                 f" a job starts with more than {len(lane_cpus) * (1 - QUIET_SHARE):g}"
+                " idle"
             )
         lines.append(f"{lane} lane, cores {span(lane_cpus)}: {busy}")
         held = slot_text(lane)

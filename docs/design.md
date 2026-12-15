@@ -444,18 +444,24 @@ the suite passed there while a real `heavy -- CMD` died reading `/proc/stat`.
 - Tests: the source's own tests run on both systems with no stand-in (every core
   named, counters never going down, `SC_CLK_TCK` ticks a second, and a child spinning
   one core reading at least half a core busier than a second of sleep, which reads
-  under all busy: a source with its states out of order fails one or the other). The
-  spinning child needs room to show: beside the suite's other tests the 3-core runner
-  read 85 to 100% busy over the idle second, and the first push of main failed on it
-  (2026-12-15). So it skips on a machine half busy or more, macos.yml runs it alone
-  before the suite, where it can't skip and tries for 90 s, and since a misordered
-  source ends as that same skip, a macOS-only test holds the share read over a run
-  of `top -l 2` within 15 points of top's own, at any load. So
+  under all busy: a source with its states out of order fails one or the other). So
   do the real-heavy tests in test_heavy.py, which unset every stand-in and run
   `heavy -- CMD`, `--few-seconds`, `--alone`, `status`, `waits --until-quiet` and a
   waiter behind a holder. A runner that stays busy past a test's deadline can't be
   made to start a job, so such a test passes only if heavy was then waiting on cores
-  it read at least half busy, which the spinning child's test keeps meaningful.
+  it read at least half busy, which means what it says only while the source's
+  states are in order.
+- The spinning child needs room to show: beside the suite's other tests the 3-core
+  runner read 85 to 100% busy over the idle second, and the first push of main
+  failed on it (2026-12-15). So it skips on a machine half busy or more, and a
+  misordered source can end as that same skip. A macOS-only test holds the share
+  read over a run of `top -l 2 -s 3` within 15 points of top's own, but it too
+  misses a misordering at some loads: a source that files idle as busy reads all
+  busy, within 15 points at 85% busy or more, and one that swaps idle and user
+  reads 1-u against top's u+s (user, system), the same at about half busy. So
+  macos.yml runs both alone before the suite, on a quiet runner, where the spinning
+  child can't skip and tries for 90 s and both misorderings show; that step is what
+  checks the source's order on macOS.
 
 ### Rejected: a second job on the holder's cores at nice 10 (53e60a8, 6a76738, 2026-11-08)
 

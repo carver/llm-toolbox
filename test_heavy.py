@@ -1210,6 +1210,14 @@ def test_a_few_seconds_refusal_never_prints_an_average_above_its_bar():
     assert "needs more than 4.66667," in seven.averaged(1 / 3, 2, 1 / 3)
 
 
+def test_a_few_seconds_refusal_gives_its_average_to_two_decimals():
+    """A 9-core lane 75% busy on average left 2.25 idle cores, well under its bar of
+    6.75: the line gives 2.25, not 2.2."""
+    nine = heavyqueue.Reading(0.75, "normal", list(range(9)), idle=3.0, machine=12)
+
+    assert "averaged 2.25 of its 12" in nine.averaged(0.75, 2, 0.25)
+
+
 @pytest.mark.parametrize("system", ["this", "unpinnable"])
 def test_status_says_once_that_jobs_arent_pinned_where_the_system_cant(
     box, background, unpinnable, system
